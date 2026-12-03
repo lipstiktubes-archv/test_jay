@@ -5,7 +5,8 @@
 - 화면 요소만 숨긴다 (pack_forget · grid_remove · Notebook.hide · 메뉴 항목 빼기).
   객체 생성 · 백그라운드 동작 (장비 읽기, 큐 감시, 전류 감시, 바이어스 이상 감시) 은 그대로 둔다.
 - 바이어스 순서 · 안전 로직 (psu_panel, site2) 은 건드리지 않는다.
-- 스위치가 모두 true 면 아무것도 하지 않는다 (원래 화면 그대로).
+- 스위치가 모두 true 면 숨기는 것이 없다 (원래 화면 + 2단계 새 버튼 [모델 저장…] [모델 불러오기…] 뿐).
+  새 버튼은 model_io=false 면 붙이지 않는다 (그때 모두 true 와 원래 화면이 완전히 같다).
 - 숨기기 하나가 실패해도 프로그램은 계속 뜬다 (실패는 app.features_log 와 콘솔에 남김).
 
 붙이는 곳: pa_bench_monitor_site2.py 의 BenchApp.__init__ 끝 (site2 화면 붙이기 다음) 에서 apply_bench(app).
@@ -97,6 +98,7 @@ def apply_bench(app, info=None):
     _log(app, features.describe(info))
     for w in info["warnings"]:
         _log(app, "⚠ " + w)
+    _hook_dpd(app, f)                            # DPD 탭은 처음 열 때 만들어짐 → 그때 새 버튼 붙이기 · DPD 쪽 숨기기
     if all(f.values()):
         return f
 
@@ -163,18 +165,6 @@ def apply_bench(app, info=None):
         _do(app, "바이어스 칸 작은 전류 추이", app.mini_trend.pack_forget)
         _do(app, "파워서플라이 화면 Vdd 전류 추이", lambda: app.psu_panel.trend_cv.master.pack_forget())
 
-    # --- DPD 탭은 처음 열 때 만들어짐 → 그때 DPD 쪽 숨기기
-    if not (f["dpd_queue"] and f["claude"]):
-        orig_ensure = app.ensure_dpd
-
-        def ensure_dpd(*a, **k):
-            new = getattr(app, "dpd", None) is None
-            ok = orig_ensure(*a, **k)
-            if ok and new and getattr(app, "dpd", None) is not None:
-                apply_dpd(app.dpd, f, log_to=app)
-            return ok
-        app.ensure_dpd = ensure_dpd
-
     # --- 시작 화면: 숨긴 Pulse / Mod. 화면으로 뜨면 보이는 화면으로 (원래 코드도 800 ms 뒤에 DPD 화면으로 감)
     def start_view():
         v = getattr(app, "view", None)
@@ -192,6 +182,36 @@ def apply_bench(app, info=None):
 
 
 # ------------------------------------------------------------------ DPD 탭 (pa_dpd_tester.App)
+def _hook_dpd(app, f):
+    """app.ensure_dpd 를 감싸 DPD 화면이 처음 만들어질 때: model_io 버튼 붙이기 · 9 카드 / Claude 칸 숨기기
+    할 일이 없으면 (model_io 끔 · 큐와 Claude 칸 보임) 감싸지 않는다"""
+    if not (f.get("model_io") or not (f["dpd_queue"] and f["claude"])):
+        return
+    orig_ensure = app.ensure_dpd
+
+    def ensure_dpd(*a, **k):
+        new = getattr(app, "dpd", None) is None
+        ok = orig_ensure(*a, **k)
+        if ok and new and getattr(app, "dpd", None) is not None:
+            if f.get("model_io"):
+                attach_model_io(app.dpd, log_to=app)
+            if not (f["dpd_queue"] and f["claude"]):
+                apply_dpd(app.dpd, f, log_to=app)
+        return ok
+    app.ensure_dpd = ensure_dpd
+
+
+def attach_model_io(dpd, log_to=None):
+    """2단계 새 기능: [모델 저장…] [모델 불러오기…] 버튼 (dpd_model_ui). 실패해도 프로그램은 계속"""
+    who = log_to if log_to is not None else dpd
+    try:
+        import dpd_model_ui
+        dpd_model_ui.attach(dpd)
+        _log(who, "붙임: DPD [모델 저장…] [모델 불러오기…] 버튼")
+    except Exception as e:
+        _log(who, "붙이지 못함: DPD 모델 저장/불러오기 버튼 (%s: %s)" % (type(e).__name__, e))
+
+
 def apply_dpd(dpd, flags, log_to=None):
     """DPD 화면이 만들어진 뒤: 9 카드 (자동 실험 큐) · Claude 칸 숨기기. 큐 감시 타이머 (q_tick) 는 그대로 돈다"""
     who = log_to if log_to is not None else dpd

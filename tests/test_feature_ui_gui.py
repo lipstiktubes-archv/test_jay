@@ -4,7 +4,9 @@
 Site2 창 (pa_bench_monitor_site2) 을 데모 설정으로 새 프로세스에서 띄운다 (tests/gui_probe.py).
 장비에는 연결하지 않는다 (시작할 때 연결하는 코드가 없고, 주소도 demo). 아무 버튼도 누르지 않는다.
 
-- 모든 스위치 true (preset all) = 원래 프로그램 (feature_ui 를 부르지 않음) 과 위젯 · 메뉴 · 탭 상태가 같다
+- 모든 스위치 true (preset all) = 원래 프로그램 (feature_ui 를 부르지 않음) 과 위젯 · 메뉴 · 탭 상태가 같고
+  2단계 새 버튼 [모델 저장…] [모델 불러오기…] 틀만 더 있다. model_io=false 를 더하면 완전히 같다
+- model_io_run: 데모 장비로 DPD → 모델 저장 → 불러와 적용 (파일 고르기 · 묻기 창은 정해 둔 답)
 - 파일 없음 = DPD 전용 기본값: 정해 둔 화면 요소만 숨는다
 
 Linux (Xvfb) 에서 돌린 결과다. Windows 의 실제 모양 (글꼴 · 크기) 은 docs/BENCH_CHECKLIST.md 로 사람이 확인한다.
@@ -60,20 +62,42 @@ def runs(tmp_path_factory):
 
 
 def _strip(s):
-    return {k: v for k, v in s.items() if k != "features_log"}
+    return {k: v for k, v in s.items() if k not in ("features_log", "model_io")}
 
 
-def test_all_on_equals_original(runs):
-    o, a = runs["original"], runs["all_on"]
+def _same_as_original(o, a, new_ok=False):
+    """a 가 원래 화면 o 와 같은지. new_ok = 2단계 새 버튼 틀 (이름 model_io) 안의 위젯만 더 있어도 됨"""
     for stage in ("start", "dpd", "psu"):
         so, sa = _strip(o[stage]), _strip(a[stage])
         diff = [k for k in so["widgets"] if so["widgets"][k] != sa["widgets"].get(k)]
         assert not diff, "%s: 위젯 상태가 다름 %s" % (stage, diff[:10])
-        assert set(so["widgets"]) == set(sa["widgets"])
+        extra = set(sa["widgets"]) - set(so["widgets"])
+        if new_ok:
+            assert all(".model_io" in k for k in extra), "%s: 새 버튼 말고 더 생긴 위젯 %s" % (stage, sorted(extra)[:10])
+        else:
+            assert not extra, "%s: 더 생긴 위젯 %s" % (stage, sorted(extra)[:10])
+        assert set(so["widgets"]) <= set(sa["widgets"])
         for k in so:
             if k != "widgets":
                 assert so[k] == sa[k], "%s.%s" % (stage, k)
     assert o["after_pulse_request"] == a["after_pulse_request"] == {"view": "pulse"}
+
+
+def test_all_on_equals_original_plus_model_buttons(runs):
+    """모두 true = 원래 화면 + DPD [모델 저장…] [모델 불러오기…] 버튼 (그 틀 안 위젯만 더 있음)"""
+    o, a = runs["original"], runs["all_on"]
+    _same_as_original(o, a, new_ok=True)
+    mi = a["dpd"]["model_io"]
+    assert mi["mapped"] and mi["buttons"] == ["모델 불러오기…", "모델 저장…"]
+    assert "계수 CSV…" in mi["row_buttons"]                        # 기록 칸 맨 윗줄 (계수 CSV… 와 같은 줄)
+    assert o["dpd"]["model_io"] is None
+
+
+def test_all_on_model_io_off_equals_original(tmp_path, runs):
+    """model_io=false 면 새 버튼을 안 붙인다 → 모두 true 와 원래 화면이 완전히 같다"""
+    a = probe(tmp_path, "all_no_mio", "switched", {"preset": "all", "model_io": False})
+    _same_as_original(runs["original"], a, new_ok=False)
+    assert a["dpd"]["model_io"] is None
 
 
 def test_default_hides_bench_and_shows_dpd_bias(runs):
@@ -102,6 +126,7 @@ def test_default_hides_bench_and_shows_dpd_bias(runs):
     dp = d["dpd"]
     assert dp["dpd_cards"]["9"] is False
     assert all(v for k, v in dp["dpd_cards"].items() if k != "9")      # 다른 DPD 카드는 그대로
+    assert dp["model_io"]["mapped"] and dp["model_io"]["buttons"] == ["모델 불러오기…", "모델 저장…"]   # 기본 = 보임
     assert d["psu"]["view"] == "psu"
     assert d["after_pulse_request"] == {"view": "dpd"}                 # 숨긴 화면으로 가라는 요청 → DPD
     assert not any("숨기지 못함" in x for x in s["features_log"] + dp["features_log"])
@@ -131,6 +156,25 @@ def test_bias_false_keeps_power_off_controls(tmp_path):
     assert dict(s["equip_tabs"])["파워서플라이 연결 · SCPI"] == "hidden"
     assert s["bias_box"] is True and "■ 바이어스 OFF" in s["bias_buttons"]
     assert d["psu"]["view"] == "psu"
+
+
+def test_model_io_buttons_end_to_end(tmp_path):
+    """데모 장비로 DPD → [모델 저장…] → [모델 불러오기…] (파일 고르기 · 묻기 창은 정해 둔 답) → 불러온 모델로 측정.
+    4 카드 실행 방식이 '파워 스윕' 이어도 한 레벨로 적용되고 칸은 되돌아온다"""
+    d = probe(tmp_path, "mio", "model_io_run")
+    r = d["model_io_run"]
+    assert "error" not in r, r
+    assert r["ok1"] and r["ok2"] and r["saved"]
+    lab1 = [x["label"] for x in r["rows1"]]                           # 화면 기본값은 모델 크기 자동 (후보 줄이 먼저)
+    assert lab1[0] == "DPD OFF" and lab1[-1].startswith("DPD "), lab1
+    assert [x["label"] for x in r["rows2"]] == ["DPD OFF", "불러온 모델"]
+    assert r["loaded_cls"] == "DPDModel" and r["same_model"]
+    best1 = min(x["worst"] for x in r["rows1"][1:])
+    got = r["rows2"][1]["worst"]
+    assert got < r["rows2"][0]["worst"] - 6.0                          # DPD 효과 그대로
+    assert abs(got - r["rows1"][-1]["worst"]) < 1.0, (got, best1)       # 저장한 (마지막) 계수와 같은 ACLR (데모 잡음 범위)
+    assert r["run_mode_after"] == "sweep" and r["run_restored"]
+    assert not [s for s in r["shown"] if s[0] == "showerror"], r["shown"]
 
 
 def test_title_has_build_version(runs):

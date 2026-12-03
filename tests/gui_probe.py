@@ -80,6 +80,12 @@ def snapshot(app):
         if 9 in cards:
             body = cards[9][1]
             d["card9_rows"] = {str(r): [bool(x.winfo_manager()) for x in body.grid_slaves(row=r)] for r in range(0, 14)}
+        fr = getattr(dpd, "model_io_frame", None)          # 2단계 [모델 저장…] [모델 불러오기…]
+        d["model_io"] = None if fr is None else dict(
+            mapped=bool(fr.winfo_ismapped()), path=str(fr),
+            buttons=[str(c.cget("text")) for c in fr.winfo_children() if c.winfo_manager()],
+            row_buttons=[str(c.cget("text")) for c in fr.master.winfo_children()
+                         if c.winfo_class() == "TButton" and c.winfo_manager()])
     d["features_log"] = getattr(app, "features_log", [])
     d["title"] = app.root.title()
     # 숨김 안전 점검용: 부모 틀째 숨기는 곳의 자식 목록 (긴급 정지 · 전원 OFF · 경고가 같이 들어 있지 않은지)
@@ -87,6 +93,51 @@ def snapshot(app):
     d["trend_parent_children"] = [[c.winfo_class(), str(c.cget("text")) if "text" in c.keys() else ""]
                                   for c in tp.winfo_children()]
     return d
+
+
+def wait_worker(dpd, root, sec=200):
+    t = time.time()
+    pump(root, 0.5)
+    while getattr(dpd, "worker", None) and time.time() - t < sec:
+        pump(root, 0.3)
+    return not getattr(dpd, "worker", None)
+
+
+def model_io_run(app, root, out_dir):
+    """모드 model_io_run: 데모 장비로 DPD 한 번 → [모델 저장…] → (파워 스윕 칸으로 두고) [모델 불러오기…] 적용.
+    파일 고르기 · 묻기 창은 정해 둔 답으로 바꿔 놓는다 (사람이 누르지 않음). 주소가 demo 가 아니면 아무것도 안 하고 멈춘다"""
+    from tkinter import filedialog, messagebox
+    import dpd_model_ui
+    shown = []
+    for nm in ("showinfo", "showwarning", "showerror"):
+        setattr(messagebox, nm, lambda *a, _n=nm, **k: shown.append([_n, str(a[1] if len(a) > 1 else a)]))
+    messagebox.askyesno = lambda *a, **k: True
+    dpd = app.dpd
+    p0 = dpd.params()
+    hosts = [str(p0.get("smw_host")), str(p0.get("fsw_host"))]
+    if any(h.lower() != "demo" for h in hosts):
+        return dict(error="장비 주소가 demo 가 아님 - 멈춤", hosts=hosts)
+    dpd.v["model"].set("gmp")
+    pump(root, 0.3)
+    for k, v in (("n_sym", "8"), ("iters", "2"), ("aclr_src", "iq"), ("run_mode", "one"),
+                 ("sg_max_dbm", "20"), ("sg_dbm", "3")):            # 데모 PA 압축 영역 (tests/test_engine_demo.py 와 같은 SG)
+        dpd.v[k].set(v)
+    dpd.start(True)
+    ok1 = wait_worker(dpd, root)
+    rows1 = [dict(label=r["label"], worst=float(max(r["aclr_l"], r["aclr_u"]))) for r in dpd.results]
+    path = os.path.join(out_dir, "gui_model.npz")
+    filedialog.asksaveasfilename = lambda *a, **k: path
+    saved = dpd_model_ui.save_model(dpd)
+    dpd.v["run_mode"].set("sweep")                         # 파워 스윕으로 둬도 불러온 모델은 한 레벨로 적용되고 칸은 되돌아와야
+    L = dpd_model_ui.load_model(dpd, saved, ask=False)
+    ok2 = wait_worker(dpd, root)
+    rows2 = [dict(label=r["label"], worst=float(max(r["aclr_l"], r["aclr_u"]))) for r in dpd.results]
+    eng = dpd.engine or getattr(dpd, "_last_eng", None)
+    return dict(ok1=ok1, ok2=ok2, rows1=rows1, rows2=rows2, saved=bool(saved and os.path.exists(saved)),
+                loaded_cls=type(L.model).__name__ if L is not None else None,
+                same_model=eng is not None and L is not None and eng.model is L.model,
+                run_mode_after=dpd.v["run_mode"].get(), shown=shown,
+                run_restored="run" not in getattr(eng, "__dict__", {}))
 
 
 def main():
@@ -107,6 +158,8 @@ def main():
     app.set_view("dpd")                   # DPD 화면 열기 (DPD 객체가 이때 만들어짐)
     pump(root, 2.0)
     res["dpd"] = snapshot(app)
+    if mode == "model_io_run":
+        res["model_io_run"] = model_io_run(app, root, os.path.dirname(out_path))
     app.set_view("psu")
     pump(root, 1.0)
     res["psu"] = snapshot(app)
