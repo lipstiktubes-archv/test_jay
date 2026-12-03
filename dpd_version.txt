@@ -1,0 +1,7 @@
+# DPD 전용 브랜치 버전 표시 - 창 제목과 시작 로그에 나온다 (build_info.py 가 읽음)
+# label  : 사람이 붙이는 이름. 벤치 PC 로 보낼 새 묶음을 만들 때 손으로 고친다 (docs/FEATURES.md '버전 표시').
+# commit · date : GitHub 에서 zip 으로 받으면 git 이 자동으로 채운다 (.gitattributes 의 export-subst).
+#                 git 으로 받은 개발 폴더에서는 아래처럼 $Format 글자 그대로 남고, 대신 git 명령으로 읽는다.
+label=dpd-only 1단계
+commit=$Format:%h$
+date=$Format:%cs$

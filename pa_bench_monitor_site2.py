@@ -3,6 +3,8 @@
 import site2
 site2.install()                      # psu_panel 의 장비 열기만 감쌈 (바이어스 자동 순서는 그대로)
 import pa_bench_monitor as bm
+import feature_ui                    # 기능 표시 스위치 (%APPDATA%\PABenchMonitor\features.json · docs/FEATURES.md)
+import build_info                    # DPD 전용 브랜치 버전 (dpd_version.txt) → 창 제목 · 시작 로그
 
 bm.APP_NAME = "PA Bench Monitor %s" % site2.SITE
 _init = bm.BenchApp.__init__
@@ -14,10 +16,16 @@ def _init2(self, *a, **k):
     site2.attach_vdd_ui(self)        # 파워서플라이 화면: Site2 Vdd 2 대 최대 (앞 · 뒤)
     site2.attach_da_order(self)      # 드라이버 앰프 전원: 바이어스 다 맞춘 뒤 ON · 끌 때 맨 먼저 OFF
     site2.attach_addr_ui(self)       # '파워서플라이 연결 · SCPI' 탭: 주소 칸 직접 입력 + 목록 더블클릭 → 칸 고르기
+    feature_ui.apply_bench(self)     # 화면 요소만 숨김 (기능 · 백그라운드 동작 · 바이어스 순서는 그대로). 모두 true = 원래 화면
+    # DPD 전용 브랜치 버전은 창 제목에만 덧붙임. bm.VERSION 은 그대로 둔다
+    # (.pam 의 added_how · live.json 의 app · 설정 내보내기 version 에 저장되므로 바꾸면 파일 내용이 달라짐)
+    self.root.title("%s · %s" % (self.root.title(), DPD_BUILD))
 
 
 bm.BenchApp.__init__ = _init2
 bm.VERSION = "%s (%s %s)" % (bm.VERSION, site2.SITE, site2.SITE_VER)
+DPD_BUILD = build_info.text()        # 예: 'dpd-only 1단계 · 25238f7 (2026-12-03)' - 창 제목 · 시작 로그에만
+print("[version] %s %s · %s" % (bm.APP_NAME, bm.VERSION, DPD_BUILD))
 
 if __name__ == "__main__":
     bm.main()

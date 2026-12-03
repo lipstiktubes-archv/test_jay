@@ -1,0 +1,2 @@
+# GitHub zip (git archive) 로 받을 때 dpd_version.txt 의 $Format:…$ 를 커밋 값으로 바꿔 넣음
+dpd_version.txt export-subst

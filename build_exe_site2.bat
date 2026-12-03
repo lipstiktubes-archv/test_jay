@@ -29,6 +29,7 @@ python -m PyInstaller --noconfirm --clean --onedir --windowed --name "%NAME%" --
   --add-data "pa_analyzer\data\example;data\example" ^
   --add-data "pa_analyzer\assets;assets" ^
   --add-data "assets\bench.ico;bench_assets" --add-data "assets\bench.png;bench_assets" ^
+  --add-data "dpd_version.txt;." ^
   --exclude-module PyQt5 --exclude-module PyQt6 --exclude-module pandas ^
   pa_bench_monitor_site2.py
 if errorlevel 1 (
