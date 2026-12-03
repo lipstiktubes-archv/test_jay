@@ -268,6 +268,36 @@ def test_run_loaded_new_engine_reproduces_aclr(trained, tmp_path):
 
 
 @correctness
+@pytest.mark.parametrize("make", [lambda: C.LinGMPModel(5, 3, 1, False, 1e-6, 16, 2),
+                                  lambda: C.TrapGMPModel(5, 3, 1, False, 1e-6, 0, fs=491.52e6)],
+                         ids=["LinGMP", "TrapGMP"])
+def test_roundtrip_ilcm_models(make, tmp_path):
+    """ILC → 모델 다듬기에서 생기는 선형 GMP · 트래핑 GMP 도 왕복 (가짜 PA 로 학습, 장비 안 씀)"""
+    rng = np.random.default_rng(1)
+    n = 16384
+    u = (rng.standard_normal(n) + 1j * rng.standard_normal(n)) / np.sqrt(2)
+    d = u * (1 - 0.08 * np.abs(u) ** 2) + 0.05 * np.roll(u, 1) * np.abs(u)
+    m = make()
+    m.w, _nm = m.fit(u, d, n_fit=n)
+    L = MIO.load(MIO.save(str(tmp_path / "m"), m))
+    assert type(L.model) is type(m)
+    assert rel_diff(m.apply(u, m.w), L.model.apply(u), u) <= TOL
+
+
+@correctness
+def test_save_after_compare_has_no_model(trained, tmp_path):
+    """방식 비교 뒤처럼 엔진 모델이 새로 만들어져 계수가 없으면 저장 대신 알림 (ModelSaveError)"""
+    e, _ = get(trained, "gmp")
+    keep = e.model
+    try:
+        e.model = e.make_model()
+        with pytest.raises(MIO.ModelSaveError, match="DPD 를 먼저"):
+            MIO.save_engine(str(tmp_path / "c"), e)
+    finally:
+        e.model = keep
+
+
+@correctness
 def test_save_refuses_untrained_and_unknown(tmp_path):
     m = C.DPDModel(5, 2, 0)
     with pytest.raises(MIO.ModelSaveError):
