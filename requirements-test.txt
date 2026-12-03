@@ -1,0 +1,5 @@
+# 헤드리스 테스트 (tests/) 에 필요한 패키지 - 장비 · 화면 · Windows 없이 돈다
+# 설치: python -m pip install -r requirements-test.txt
+# 실행: python -m pytest tests -q
+numpy>=1.21
+pytest>=7

@@ -1,0 +1,9 @@
+# PA Bench Monitor Site2 (DPD 전용 브랜치) 실행에 필요한 패키지
+# build_exe_site2.bat 가 설치하는 목록과 같다 (pyinstaller 는 빌드할 때만 필요).
+# tkinter 는 파이썬에 들어 있다 (Windows 공식 설치판 기본 포함).
+numpy>=1.21
+openpyxl>=3.0          # 엑셀 저장 (Bench 기록, DPD 결과)
+pyvisa>=1.11           # 파워서플라이 (바이어스) - Keysight IO Libraries 또는 NI-VISA 도 따로 필요
+PySide6>=6.5           # PA Analyzer (숨김 기능이지만 코드가 남아 있어 빌드 목록에 그대로 둔다)
+matplotlib>=3.7        # PA Analyzer
+# 선택: torch (torch 신경망 모델 tnn 을 쓸 때만, dpd_torch.py 가 외부 폴더에서 찾는다)
