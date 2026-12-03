@@ -88,7 +88,7 @@ DPD 전용 기본값에서 자동 실험 큐만 보이게 (Claude 칸은 숨김)
 - 값은 프로그램 폴더의 `dpd_version.txt` 에서 읽는다 (`build_info.py`).
 - `commit` · `date` 는 GitHub 에서 zip 으로 받으면 자동으로 채워진다 (`.gitattributes` 의 `export-subst`, git archive 기능). 사람이 고칠 필요 없다.
 - git 으로 받은 개발 폴더에서는 그 칸이 `$Format:%h$` 그대로라 git 명령으로 읽고 끝에 `(git)` 을 붙인다. 커밋 안 한 수정이 있으면 `+수정` 이 붙는다.
-- 둘 다 안 되면 `commit ?` 로 나온다. 이때는 GitHub 브랜치 화면의 커밋 번호를 체크리스트에 손으로 적는다.
+- 둘 다 안 되면 `dpd-only 1단계 · ?` 처럼 번호 자리에 `?` 가 나온다. 이때는 GitHub 브랜치 화면의 커밋 번호를 체크리스트에 손으로 적는다.
 - **갱신 방법**: 벤치 PC 로 보낼 새 묶음마다 `dpd_version.txt` 의 `label=` 줄만 손으로 고쳐 커밋한다 (예: `label=dpd-only 2단계`). commit · date 줄은 건드리지 않는다.
 - `bm.VERSION` (프로그램 안 버전 문자열) 은 바꾸지 않는다. 이 값은 .pam 의 `added_how`, `live.json` 의 `app`, 설정 내보내기 파일의 `version` 에 저장되기 때문이다.
 - exe 로 빌드하면 `build_exe_site2.bat` 가 `dpd_version.txt` 를 함께 넣는다.

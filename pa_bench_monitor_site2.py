@@ -19,13 +19,19 @@ def _init2(self, *a, **k):
     feature_ui.apply_bench(self)     # 화면 요소만 숨김 (기능 · 백그라운드 동작 · 바이어스 순서는 그대로). 모두 true = 원래 화면
     # DPD 전용 브랜치 버전은 창 제목에만 덧붙임. bm.VERSION 은 그대로 둔다
     # (.pam 의 added_how · live.json 의 app · 설정 내보내기 version 에 저장되므로 바꾸면 파일 내용이 달라짐)
-    self.root.title("%s · %s" % (self.root.title(), DPD_BUILD))
+    try:                             # 버전 표시가 실패해도 프로그램 시작은 막지 않음
+        self.root.title("%s · %s" % (self.root.title(), DPD_BUILD))
+    except Exception:
+        pass
 
 
 bm.BenchApp.__init__ = _init2
 bm.VERSION = "%s (%s %s)" % (bm.VERSION, site2.SITE, site2.SITE_VER)
 DPD_BUILD = build_info.text()        # 예: 'dpd-only 1단계 · 25238f7 (2026-12-03)' - 창 제목 · 시작 로그에만
-print("[version] %s %s · %s" % (bm.APP_NAME, bm.VERSION, DPD_BUILD))
+try:                                 # 버전 표시가 실패해도 프로그램 시작은 막지 않음 (exe 의 콘솔 없음 등)
+    print("[version] %s %s · %s" % (bm.APP_NAME, bm.VERSION, DPD_BUILD))
+except Exception:
+    pass
 
 if __name__ == "__main__":
     bm.main()

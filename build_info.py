@@ -24,7 +24,7 @@ def read_file(path=VERSION_FILE):
                     continue
                 k, v = line.split("=", 1)
                 out[k.strip()] = v.strip()
-    except OSError:
+    except Exception:                       # 없음 · 글자 깨짐 등 → 빈 값 (프로그램 시작은 막지 않음)
         pass
     return out
 
