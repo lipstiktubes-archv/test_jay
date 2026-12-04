@@ -20,6 +20,7 @@ FRAME_NAME = "model_io"            # 위젯 이름 (테스트가 이 이름으�
 SAVE_TEXT = "모델 저장…"
 LOAD_TEXT = "모델 불러오기…"
 CAP_TEXT = "캡처 저장…"             # 3단계: 마지막 실행의 PA 입력 · 출력 쌍 (dpd_capture_io)
+SUR_TEXT = "Surrogate 비교…"        # 4단계: Surrogate PA 예측 vs 실측 창 (surrogate_ui)
 ANCHOR_TEXT = "계수 CSV…"           # 이 버튼이 있는 줄에 붙임
 
 
@@ -49,6 +50,7 @@ def attach(dpd):
         return old
     fr = ttk.Frame(row, name=FRAME_NAME, style="Card.TFrame")
     fr.pack(side="right", padx=(4, 0))
+    ttk.Button(fr, text=SUR_TEXT, command=lambda: open_compare(dpd)).pack(side="right", padx=(4, 0))
     ttk.Button(fr, text=CAP_TEXT, command=lambda: save_capture(dpd)).pack(side="right", padx=(4, 0))
     ttk.Button(fr, text=LOAD_TEXT, command=lambda: load_model(dpd)).pack(side="right", padx=(4, 0))
     ttk.Button(fr, text=SAVE_TEXT, command=lambda: save_model(dpd)).pack(side="right", padx=(4, 0))
@@ -58,9 +60,9 @@ def attach(dpd):
     lbl._replay_before = row
     dpd.model_io_frame = fr
     dpd.replay_mark = lbl
-    try:                                              # 캡처 모으기 · replay: 주소 연결 (instruments / dpd_engine 을 바깥에서 감쌈)
-        import replay_bench
-        replay_bench.install()
+    try:                                              # 캡처 모으기 · replay: · sim: 주소 연결 (instruments / dpd_engine 을 바깥에서 감쌈)
+        import surrogate_pa
+        surrogate_pa.install()                        # = replay_bench.install() + sim: 등록
     except Exception as e:
         _log(dpd, "⚠ 재생 · 캡처 준비 실패: %s: %s" % (type(e).__name__, e))
     _replay_tick(dpd)
@@ -69,45 +71,67 @@ def attach(dpd):
 
 # ------------------------------------------------------------------ 3단계: 재생 모드 표시
 REPLAY_TITLE = " · ⟲ 재생 모드 (실제 장비 아님)"
+SIM_TITLE = " · ◆ Simulation 모드 (Surrogate PA · 실제 장비 아님)"     # 4단계
+REPLAY_BG, SIM_BG = "#c62828", "#6a1b9a"                               # 재생 = 빨강 · Simulation = 보라
+MODE_TITLES = (REPLAY_TITLE, SIM_TITLE)
 
 
-def replay_state(dpd):
-    """지금 장비 주소가 replay:… 이면 캡처 파일 이름, 아니면 None"""
+def mode_state(dpd):
+    """지금 장비 주소가 가상 장비면 ('replay' | 'sim', 파일 이름), 아니면 None"""
     import replay_bench
     for k in ("smw", "fsw"):
         try:
             h = dpd.dev_addr(k)[0]
         except Exception:
             h = ""
-        pth = replay_bench.replay_path(h)
-        if pth:
-            return os.path.basename(pth.replace("\\", "/")) or "?"
+        t = replay_bench.target(h)
+        if t:
+            return ("sim" if t[0] == replay_bench.SIM_PREFIX else "replay"), (os.path.basename(t[1].replace("\\", "/")) or "?")
     return None
 
 
+def replay_state(dpd):
+    """지금 장비 주소가 replay:… 이면 캡처 파일 이름, 아니면 None"""
+    st = mode_state(dpd)
+    return st[1] if st and st[0] == "replay" else None
+
+
 def _replay_tick(dpd, ms=1000):
-    """1 초마다 (화면 스레드) 주소 칸을 보고 재생 모드 표시를 켜고 끔"""
+    """1 초마다 (화면 스레드) 주소 칸을 보고 재생 · Simulation 모드 표시를 켜고 끔"""
     try:
-        name = replay_state(dpd)
+        st = mode_state(dpd)
         lbl = dpd.replay_mark
         root = dpd.root.winfo_toplevel()
         t = root.title()
-        if name:
-            txt = "⟲ 재생 모드: 캡처 %s 로 만든 PA (실제 장비 아님)" % name
-            if lbl.cget("text") != txt:
-                lbl.configure(text=txt)
+        if st:
+            kind, name = st
+            if kind == "sim":
+                txt, bg, title = "◆ Simulation 모드: Surrogate %s 를 PA 자리에 둔 가상 장비 (실제 장비 아님)" % name, SIM_BG, SIM_TITLE
+            else:
+                txt, bg, title = "⟲ 재생 모드: 캡처 %s 로 만든 PA (실제 장비 아님)" % name, REPLAY_BG, REPLAY_TITLE
+            if lbl.cget("text") != txt or lbl.cget("bg") != bg:
+                lbl.configure(text=txt, bg=bg)
             if not lbl.winfo_manager():
                 lbl.pack(side="top", fill="x", pady=(0, 4), before=lbl._replay_before)
-            if REPLAY_TITLE not in t:
-                root.title(t + REPLAY_TITLE)
-            if not getattr(dpd, "_replay_logged", None) == name:
-                dpd._replay_logged = name
-                _log(dpd, "⟲ 재생 모드: 장비 주소가 replay:%s → 실제 장비 대신 캡처로 만든 PA 로 측정합니다" % name)
+            for o in MODE_TITLES:
+                if o != title and o in t:
+                    t = t.replace(o, "")
+                    root.title(t)
+            if title not in t:
+                root.title(t + title)
+            if not getattr(dpd, "_replay_logged", None) == st:
+                dpd._replay_logged = st
+                if kind == "sim":
+                    _log(dpd, "◆ Simulation 모드: 장비 주소가 sim:%s → 실제 장비 없이 Surrogate PA 로 측정합니다" % name)
+                else:
+                    _log(dpd, "⟲ 재생 모드: 장비 주소가 replay:%s → 실제 장비 대신 캡처로 만든 PA 로 측정합니다" % name)
         else:
             if lbl.winfo_manager():
                 lbl.pack_forget()
-            if REPLAY_TITLE in t:
-                root.title(t.replace(REPLAY_TITLE, ""))
+            for o in MODE_TITLES:
+                if o in t:
+                    t = t.replace(o, "")
+                    root.title(t)
             dpd._replay_logged = None
     except Exception:
         pass
@@ -257,7 +281,28 @@ def condition_diffs(L, p):
             out += ["(재생 캡처) " + d for d in CIO.model_vs_conditions(L, cap.cond, "캡처")]
     except Exception as e:
         out.append("재생 캡처 조건을 못 읽음: %s" % e)
+    try:                                                # 4단계: sim: 이면 Surrogate 의 학습 조건
+        import replay_bench
+        for h in (p.get("smw_host"), p.get("fsw_host")):
+            t = replay_bench.target(h)
+            if t and t[0] == replay_bench.SIM_PREFIX:
+                import surrogate_pa
+                sur = surrogate_pa.load(t[1])
+                out += ["(Surrogate) " + d for d in CIO.model_vs_conditions(L, sur.cond or {}, "Surrogate")]
+                break
+    except Exception as e:
+        out.append("Surrogate 조건을 못 읽음: %s" % e)
     return out
+
+
+def open_compare(dpd):
+    """4단계: Surrogate 비교 창"""
+    try:
+        import surrogate_ui
+        return surrogate_ui.open_window(dpd)
+    except Exception as e:
+        messagebox.showerror(APP, "Surrogate 비교 창을 못 염: %s: %s" % (type(e).__name__, e), parent=_parent(dpd))
+        return None
 
 
 def start_loaded(dpd, L, allow_other_signal=False):

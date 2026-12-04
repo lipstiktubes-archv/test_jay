@@ -41,14 +41,15 @@ if GUI_PY is None:
     pytest.skip("tkinter 또는 화면 (DISPLAY) 이 없음 - GUI 확인 건너뜀", allow_module_level=True)
 
 
-def probe(tmp_path, name, mode, features=None):
+def probe(tmp_path, name, mode, features=None, env=None):
     appdata = tmp_path / name
     (appdata / "PABenchMonitor").mkdir(parents=True)
     (appdata / "PABenchMonitor" / "settings.json").write_text(json.dumps(DEMO_SETTINGS), encoding="utf-8")
     if features is not None:
         (appdata / "PABenchMonitor" / "features.json").write_text(json.dumps(features), encoding="utf-8")
     out = tmp_path / (name + ".json")
-    r = subprocess.run([GUI_PY, PROBE, str(appdata), mode, str(out)], capture_output=True, text=True, timeout=240)
+    r = subprocess.run([GUI_PY, PROBE, str(appdata), mode, str(out)], capture_output=True, text=True, timeout=400,
+                       env=dict(os.environ, **(env or {})))
     assert r.returncode == 0 and out.exists(), r.stdout[-3000:] + r.stderr[-3000:]
     return json.loads(out.read_text(encoding="utf-8"))
 
@@ -61,7 +62,7 @@ def runs(tmp_path_factory):
                 default=probe(t, "default", "switched"))
 
 
-BUTTONS = ["캡처 저장…", "모델 불러오기…", "모델 저장…"]          # model_io 틀 (오른쪽부터) · 재생 모드 표시는 재생 때만
+BUTTONS = ["Surrogate 비교…", "캡처 저장…", "모델 불러오기…", "모델 저장…"]   # model_io 틀 (오른쪽부터) · 재생/Simulation 표시는 그때만
 
 
 def _strip(s):
@@ -197,6 +198,47 @@ def test_replay_mode_end_to_end(tmp_path):
     assert min(x["worst"] for x in r["rows2"][1:]) < off2 - 6.0
     assert r["sock_calls"] == []
     assert not [s for s in r["shown"] if s[0] == "showerror"], r["shown"]
+
+
+def test_surrogate_compare_and_simulation_end_to_end(tmp_path):
+    """4단계: 데모로 DPD → [캡처 저장…] → [Surrogate 비교…] 창 (캡처 열기 · 학습 · 표 · 그래프 · 저장 · 화면 찍기)
+    → Bench 주소 sim:<Surrogate> → 보라 띠 · 창 제목 'Simulation 모드' → DPD 가 Surrogate 장비로 돎
+    → replay: 로 바꾸면 빨간 재생 표시 → demo 로 되돌리면 꺼짐. 그동안 소켓 연결 시도 0 번"""
+    shot = tmp_path / "shot.png"
+    d = probe(tmp_path, "sim", "sim_run", env={"SUR_SHOT": str(shot)})
+    r = d["sim_run"]
+    assert "error" not in r, r
+    assert r["ok1"] and r["ok2"] and r["saved"] and r["again"]
+    assert "Surrogate" in r["win_title"]
+    # 비교 표: 쌍 3 개 (OFF · DPD 1 · DPD 2) × 7 줄, 열 = 구분 · 쌍 · 항목 · 실측 · 예측 · 차이
+    assert len(r["table"]) == 3 * 7 and all(len(x) == 6 for x in r["table"])
+    kinds = sorted(set(x[0] for x in r["table"]))
+    assert kinds == ["DPD 전", "DPD 후"]
+    aclr = [x for x in r["table"] if x[2].startswith("ACLR")]
+    assert len(aclr) == 6
+    for x in aclr:                                                    # 데모: 예측 − 실측 이 1 dB 안 (test_surrogate 근거)
+        assert abs(float(x[5].replace("▲ ", ""))) < 1.0, x
+        assert abs(float(x[4]) - float(x[3]) - float(x[5].replace("▲ ", ""))) < 0.02
+    assert all("big" not in t for t in r["tags"])                      # 데모는 빨간 줄 없음
+    assert r["big"].startswith("차이가 허용 안")
+    assert r["plots"] == [4, 4, 4]                                     # OFF · DPD 후 × 실측 · 예측
+    # Simulation 표시
+    assert "Simulation 모드" in r["title_sim"] and "재생 모드" not in r["title_sim"]
+    assert "Simulation" not in r["title0"] and "Simulation" not in r["title_after"]
+    assert r["mark"]["mapped"] and "gui_surrogate.npz" in r["mark"]["text"] and "Simulation" in r["mark"]["text"]
+    assert r["mark"]["bg"].lower() == "#6a1b9a"                         # 재생 (빨강 #c62828) 과 다른 색
+    assert r["mark_replay"]["bg"].lower() == "#c62828"
+    assert "재생 모드" in r["mark_replay"]["title"] and "Simulation" not in r["mark_replay"]["title"]
+    assert not r["mark_after"]
+    assert all(s.startswith("SIM") for s in r["idn"]) and len(r["idn"]) == 2
+    assert [x["label"] for x in r["rows2"]] == ["DPD OFF", "DPD 1", "DPD 2"]
+    off1, off2 = r["rows1"][0]["worst"], r["rows2"][0]["worst"]
+    assert abs(off2 - off1) < 0.5
+    assert min(x["worst"] for x in r["rows2"][1:]) < off2 - 6.0
+    assert r["sock_calls"] == []
+    assert not [s for s in r["shown"] if s[0] == "showerror"], r["shown"]
+    if r["shot"] and not str(r["shot"]).startswith("실패"):            # 화면 찍기 (X 서버가 32 비트일 때)
+        assert shot.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n" and shot.stat().st_size > 10000
 
 
 def test_title_has_build_version(runs):

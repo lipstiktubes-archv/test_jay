@@ -193,6 +193,105 @@ def replay_run(app, root, out_dir):
                 mark_after=bool(dpd.replay_mark.winfo_ismapped()), idn=idn, sock_calls=sock_calls, shown=shown)
 
 
+def sim_run(app, root, out_dir):
+    """모드 sim_run (4단계): 데모로 DPD → [캡처 저장…] → [Surrogate 비교…] 창 (캡처 열기 · 학습 · 표 · 그래프 · 저장)
+    → (환경 변수 SUR_SHOT 이 있으면 비교 창 화면을 그 PNG 로) → Bench 주소 sim:<Surrogate> → Simulation 표시 · DPD
+    → 주소를 demo 로 되돌림 → 표시 꺼짐. 그동안 소켓 연결 시도를 기록 (있으면 실패)"""
+    import socket
+    from tkinter import filedialog, messagebox
+    import dpd_model_ui
+    shown, sock_calls = [], []
+    for nm in ("showinfo", "showwarning", "showerror"):
+        setattr(messagebox, nm, lambda *a, _n=nm, **k: shown.append([_n, str(a[1] if len(a) > 1 else a)]))
+    messagebox.askyesno = lambda *a, **k: True
+    dpd = app.dpd
+    p0 = dpd.params()
+    if any(str(p0.get(k)).lower() != "demo" for k in ("smw_host", "fsw_host")):
+        return dict(error="장비 주소가 demo 가 아님 - 멈춤")
+    dpd.v["model"].set("gmp")
+    pump(root, 0.3)
+    for k, v in (("n_sym", "8"), ("iters", "2"), ("aclr_src", "iq"), ("run_mode", "one"), ("sg_max_dbm", "20"), ("sg_dbm", "3")):
+        dpd.v[k].set(v)
+    dpd.v["auto_model"].set(False)
+    dpd.start(True)
+    ok1 = wait_worker(dpd, root)
+    rows1 = [dict(label=r["label"], worst=float(max(r["aclr_l"], r["aclr_u"]))) for r in dpd.results]
+    cap_path = os.path.join(out_dir, "gui_capture.npz")
+    filedialog.asksaveasfilename = lambda *a, **k: cap_path
+    dpd_model_ui.save_capture(dpd)
+    btn = [w for w in walk_all(dpd.model_io_frame) if w.winfo_class() == "TButton"
+           and str(w.cget("text")) == dpd_model_ui.SUR_TEXT]
+    btn[0].invoke()                                                  # 버튼으로 창 열기
+    pump(root, 0.5)
+    win = root.children.get("surrogate_cmp")
+    cw = win.compare
+    win_title = win.title()
+    cw.open_capture(cap_path)
+    cw.train(block=False, auto=False)                                # 화면 스레드는 안 멈추고 학습 (K7 M4 L2)
+    t0 = time.time()
+    while cw.busy is not None and time.time() - t0 < 200:
+        pump(root, 0.3)
+    pump(root, 0.5)
+    rows = [cw.tree.item(i, "values") for i in cw.tree.get_children()]
+    tags = [cw.tree.item(i, "tags") for i in cw.tree.get_children()]
+    plots = [len(p.series) for p in (cw.p_amam, cw.p_ampm, cw.p_spec)]
+    sur_path = os.path.join(out_dir, "gui_surrogate.npz")
+    filedialog.asksaveasfilename = lambda *a, **k: sur_path
+    saved = cw.save_surrogate()
+    shot = None
+    if os.environ.get("SUR_SHOT"):
+        try:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import xshot
+            win.geometry("1180x820+0+0")
+            win.lift()
+            pump(root, 1.0)
+            shot = xshot.grab(win, os.environ["SUR_SHOT"])
+        except Exception as e:
+            shot = "실패: %s: %s" % (type(e).__name__, e)
+    again = dpd_model_ui.open_compare(dpd) is cw                     # 두 번 눌러도 창 하나
+    title0 = app.root.title()
+    orig_cc = socket.create_connection
+
+    def rec(*a, **k):
+        sock_calls.append(repr(a)[:80])
+        raise OSError("테스트: 연결 막음")
+    socket.create_connection = rec
+    try:
+        app.var_smw_host.set("sim:" + sur_path)
+        app.var_fsw_host.set("sim:" + sur_path)
+        pump(root, 1.5)
+        title_s = app.root.title()
+        mark = dict(mapped=bool(dpd.replay_mark.winfo_ismapped()), text=str(dpd.replay_mark.cget("text")),
+                    bg=str(dpd.replay_mark.cget("bg")))
+        dpd.start(True)
+        ok2 = wait_worker(dpd, root)
+        rows2 = [dict(label=r["label"], worst=float(max(r["aclr_l"], r["aclr_u"]))) for r in dpd.results]
+        eng = dpd.engine or getattr(dpd, "_last_eng", None)
+        idn = [getattr(eng.smw, "idn", ""), getattr(eng.fsw, "idn", "")] if eng is not None and eng.smw is not None else []
+        app.var_smw_host.set("replay:" + cap_path)                   # 재생으로 바꾸면 색 · 제목도 재생으로
+        app.var_fsw_host.set("replay:" + cap_path)
+        pump(root, 1.5)
+        mark_replay = dict(bg=str(dpd.replay_mark.cget("bg")), title=app.root.title())
+    finally:
+        app.var_smw_host.set("demo")
+        app.var_fsw_host.set("demo")
+        pump(root, 1.5)
+        socket.create_connection = orig_cc
+    cw.close()
+    return dict(ok1=ok1, ok2=ok2, rows1=rows1, rows2=rows2, table=[list(r) for r in rows], tags=[list(t) for t in tags],
+                plots=plots, saved=bool(saved and os.path.exists(saved)), status=cw.var_status.get(), big=cw.var_big.get(),
+                win_title=win_title, shot=shot, again=again,
+                title0=title0, title_sim=title_s, title_after=app.root.title(), mark=mark, mark_replay=mark_replay,
+                mark_after=bool(dpd.replay_mark.winfo_ismapped()), idn=idn, sock_calls=sock_calls, shown=shown)
+
+
+def walk_all(w):
+    for c in w.winfo_children():
+        yield c
+        yield from walk_all(c)
+
+
 def main():
     appdata, mode, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
     os.environ["APPDATA"] = appdata
@@ -215,6 +314,8 @@ def main():
         res["model_io_run"] = model_io_run(app, root, os.path.dirname(out_path))
     if mode == "replay_run":
         res["replay_run"] = replay_run(app, root, os.path.dirname(out_path))
+    if mode == "sim_run":
+        res["sim_run"] = sim_run(app, root, os.path.dirname(out_path))
     app.set_view("psu")
     pump(root, 1.0)
     res["psu"] = snapshot(app)
