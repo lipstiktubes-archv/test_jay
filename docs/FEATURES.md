@@ -221,3 +221,33 @@ python -m pytest -q
 | `pd_<i>` · `y_<i>` | i 번째 측정의 보낸 신호 · 정렬된 FSW 출력 (출력 손실 · 보정 전, complex64, 같은 길이 · 같은 시간) |
 
 장비 주소 · 시리얼 · 경로는 넣지 않는다 (6.3 과 같은 거름). 장비 없이 요약 보기: `python dpd_capture_io.py 캡처.npz`.
+
+## 9. Surrogate PA 비교 · Simulation 모드 (4단계)
+
+캡처 (8절) 의 PA 입력 · 출력 쌍으로 PA 모델 (Surrogate) 을 학습해 파일로 남기고, (1) 예측과 실측을 나란히 비교하고 (2) 장비 없이 그 모델만으로 DPD 를 시험한다 (Simulation 모드).
+학습 · 비교 · Simulation 모두 벤치 PC 안에서만. **Surrogate 파일도 실장비 데이터로 만든 것이라 벤치 밖으로 가져가지 않는다.** 스위치는 `model_io` 를 같이 쓴다.
+
+**비교 창** (기록 칸 맨 윗줄 **[Surrogate 비교…]**, `surrogate_ui.py`)
+1. [캡처 열기…] → 8절의 캡처 파일.
+2. [Surrogate 학습] (화면은 안 멈춤, 데모 캡처 기준 약 50 초) 또는 [Surrogate 열기…] (저장해 둔 것).
+3. 그래프 3 개 (AM/AM · AM/PM · 스펙트럼): 빨강 = DPD 전 (OFF), 파랑 = 위 칸에서 고른 DPD 후 쌍. 실선 = 실측, 점선 = Surrogate 예측.
+4. 표: 쌍마다 ACLR L/U · EVM · Pout 의 실측 · 예측 · 차이 (예측 − 실측), 모델 오차 NMSE · AM/AM · AM/PM. 차이가 허용 (ACLR 1 dB · EVM 0.5 %p · Pout 0.3 dB · NMSE −30 dB · AM/AM 0.3 dB · AM/PM 2°) 보다 크면 그 줄이 빨갛고 차이 앞에 ▲.
+   DPD 후 쌍의 예측 = 그 실행에서 SMW 로 보낸 신호 (같은 DPD 계수로 만든 신호) 를 같은 SMW 레벨로 Surrogate 에 넣은 출력.
+5. [Surrogate 저장…] → `surrogate_<캡처 이름>.npz`. 로그에 Simulation 주소 (`sim:<파일>`) 가 나온다.
+
+**Simulation 모드**
+1. 장비 주소 칸에 `sim:<Surrogate 파일 전체 경로>` (재생의 `replay:` 와 같은 방식, 하나만 넣어도 둘 다).
+2. 1 초 안에 창 제목 끝 **`· ◆ Simulation 모드 (Surrogate PA · 실제 장비 아님)`**, 기록 칸 맨 위 **보라 띠** (재생은 빨강). 장비 IDN 이 `SIM,…`.
+3. 그다음은 평소처럼 [▶ DPD 실행] · [모델 불러오기…]. 실제 장비 연결 (소켓 · VISA) 은 하지 않는다. `sim:` 은 Surrogate 가 준비되기 전에도 가상 주소로만 본다.
+4. 연결 때 지금 설정이 Surrogate 학습 조건과 다르면 `⚠ Simulation 조건 다름: …` (막지 않음).
+
+**모델 고르기** (`surrogate_pa.py`): 정방향 GMP 후보 K5M3L1 · K7M4L2 · K9M4L2 · K7M6L3 를, 마지막 쌍 (가장 최근 DPD 신호) 을 빼고 맞춘 뒤 그 쌍의 ACLR 을 예측한 오차 (hold-out) 로 비교한다. 가장 작은 오차 + 0.1 dB 안에서 계수가 가장 적은 것을 고르고, 전체 쌍으로 다시 맞춘다. numpy 만 쓴다.
+
+**파일 형식** (`pa-surrogate`, 형식 버전 1): `.npz`, pickle 없음.
+
+| 항목 | 내용 |
+|---|---|
+| `meta` | JSON: `format` · `format_version` · `created` · `program` · `model` (GMP K · M · L · lam · n_coef) · `apply` (a_cap = 배운 최대 입력, noise_rel = 맞춤 잔차) · `fs` · `conditions` (캡처 조건, 주소 거름) · `signal` · `capture` (캡처 파일 이름만 · 만든 때 · 쌍 수 · 쌍 이름) · `choose` (후보별 hold-out NMSE · ACLR 오차) · `quality` (쌍마다 NMSE · AM/AM · AM/PM 오차 · ACLR · EVM · Pout 실측/예측/차이, 최악 값) |
+| `w` | GMP 계수 (complex) |
+
+장비 없이 학습 · 품질 보기: `python surrogate_pa.py 캡처.npz [저장.npz]`.
