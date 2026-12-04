@@ -22,7 +22,7 @@ python -m PyInstaller --noconfirm --clean --onedir --windowed --name "%NAME%" --
   --paths pa_analyzer\src ^
   --hidden-import analyzer_child --hidden-import psu_panel --hidden-import pa_bench_monitor --collect-submodules pyvisa --copy-metadata pyvisa ^
   --hidden-import pa_dpd_tester --hidden-import dpd_engine --hidden-import dpd_core --hidden-import instruments --hidden-import demo_pa --hidden-import bench_link --hidden-import dpd_torch --hidden-import ext_psu ^
-  --hidden-import feature_ui --hidden-import features --hidden-import build_info --hidden-import discovery_ui --hidden-import instrument_discovery --hidden-import safety_ui --hidden-import safety_levels ^
+  --hidden-import feature_ui --hidden-import features --hidden-import build_info --hidden-import discovery_ui --hidden-import instrument_discovery --hidden-import safety_ui --hidden-import safety_levels --hidden-import dpd_model_io --hidden-import dpd_model_ui --hidden-import dpd_capture_io --hidden-import replay_bench --hidden-import surrogate_pa --hidden-import surrogate_ui ^
   --hidden-import matplotlib.backends.backend_qtagg ^
   --collect-submodules app --collect-submodules core --collect-submodules excel ^
   --collect-submodules measurement --collect-submodules plotting --collect-submodules simulation ^

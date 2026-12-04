@@ -1,7 +1,7 @@
 # Site2 구성 벤치에서 확인할 항목 (dpd-site1 · 이번 벤치)
 
 이번 벤치는 Site2 셋업이다 (주인 확인, 2026-12-04). 실행은 `run_without_build_site2.bat` (= `python pa_bench_monitor_site2.py`).
-이 진입점에도 기능 표시 스위치 · 버전 표시 · 모델 · 캡처 버튼 · 🔎 장비 검색 탭 · 🛡 안전 설정 칸이 붙는다 (docs/FEATURES.md 9 ~ 11절).
+이 진입점에도 기능 표시 스위치 · 버전 표시 · 모델 · 캡처 버튼 · 🔎 장비 검색 탭 · 🛡 안전 설정 칸이 붙는다 (docs/FEATURES.md 10 ~ 12절, Surrogate 비교 · Simulation 은 9절).
 `site2.py` · `psu_panel.py` 는 고치지 않았다. 아래 표는 그 코드가 가정하는 배정을 코드로 읽은 것이다.
 
 ## 1. 벤치 구성 vs Site2 코드 가정

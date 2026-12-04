@@ -25,7 +25,11 @@ import dpd_model_io as MIO
 FORMAT_NAME = "pa-dpd-capture"
 FORMAT_VERSION = 1
 FILE_EXT = ".npz"
-MAX_PAIRS = 12                     # 실행 하나에서 들고 있는 쌍 수 (처음 = DPD OFF 는 늘 남기고 나머지는 최근 것)
+# 가상 장비 주소 앞글자 - 한 곳에서만 정한다 (replay_bench.PREFIX · SIM_PREFIX, surrogate_pa.PREFIX 가 이 값을 씀).
+# 이 파일은 replay_bench · surrogate_pa 를 import 하지 않으므로 둘 다 여기서 가져가도 순환 import 가 없다.
+REPLAY_PREFIX = "replay:"          # 오프라인 재생 (캡처 파일)
+SIM_PREFIX = "sim:"                # Simulation (Surrogate 파일)
+MAX_PAIRS = 12                    # 실행 하나에서 들고 있는 쌍 수 (처음 = DPD OFF 는 늘 남기고 나머지는 최근 것)
 
 # 조건: 재생 · Surrogate 에서 '같은 조건인지' 볼 값 (Engine.p 키)
 COND_KEYS = ("freq_ghz", "in_loss_db", "out_loss_db", "cal_db", "xloss_in", "xloss_out", "sg_dbm", "sg_max_dbm",

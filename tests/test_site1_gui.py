@@ -71,7 +71,7 @@ def test_all_on_equals_original_plus_new(runs):
     assert o["after_pulse_request"] == a["after_pulse_request"] == {"view": "pulse"}
     assert o["start"]["discovery"] == {"attached": False}
     assert a["start"]["discovery"]["tab_mapped"] is True and a["start"]["safety"]["attached"]
-    assert o["dpd"]["model_io"] is None and a["dpd"]["model_io"]["buttons"] == ["캡처 저장…", "모델 불러오기…", "모델 저장…"]
+    assert o["dpd"]["model_io"] is None and a["dpd"]["model_io"]["buttons"] == ["Surrogate 비교…", "캡처 저장…", "모델 불러오기…", "모델 저장…"]
 
 
 def test_titles(runs):
@@ -97,7 +97,7 @@ def test_default_hides_bench_keeps_bias_and_safety(runs):
     assert tabs["RTO2044 (전류)"] == "hidden" and tabs["파워서플라이 연결 · SCPI"] == "normal"
     assert s["da_off"] == {"found": True, "tab": "파워서플라이 연결 · SCPI", "tab_state": "normal"}
     mi = d["dpd"]["model_io"]
-    assert mi["mapped"] and mi["buttons"] == ["캡처 저장…", "모델 불러오기…", "모델 저장…"]
+    assert mi["mapped"] and mi["buttons"] == ["Surrogate 비교…", "캡처 저장…", "모델 불러오기…", "모델 저장…"]
     assert not any("숨기지 못함" in x for x in s["features_log"] + d["dpd"]["features_log"])
     # 파워서플라이 화면: 안전 설정 칸 보임
     ps = d["psu"]["widgets"]
@@ -142,6 +142,12 @@ def test_replay_mode_site1(tmp_path):
     assert r["mark"]["mapped"] and not r["mark_after"]
     assert all(s.startswith("REPLAY") for s in r["idn"]) and len(r["idn"]) == 2
     assert r["sock_calls"] == []
+
+
+def test_model_io_row_not_clipped_site1(runs):
+    """Site1 진입점에서도 기록 칸 맨 윗줄 (새 버튼 4 개 + 원래 버튼) 이 안 잘림"""
+    from test_feature_ui_gui import _assert_row_not_clipped
+    _assert_row_not_clipped(runs["default"]["dpd"]["model_io"])
 
 
 def test_discovery_switch_off(tmp_path):

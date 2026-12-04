@@ -32,8 +32,8 @@ Bench 기능은 지우지 않고 **화면에서만 숨긴다**. 무엇을 보일
 | `psu_trend` | 보임 (감시 표시라 숨기지 않음 · 주인 결정) | 파워서플라이 화면의 'Vdd 전류 (최근 60 초)' 추이 그래프, 맨 위 바이어스 칸의 작은 추이 그래프 |
 | `dpd_queue` | 숨김 | DPD 왼쪽 9 카드 '자동 실험 (큐)' 전체 (확장 모델 줄 포함) |
 | `claude` | 숨김 | 9 카드 안 'Claude 설명' 칸과 'Claude FSW 제어' 칸 (`dpd_queue` 를 켰을 때만 의미 있음) |
-| `discovery` | 보임 | 맨 위 모드 탭 '🔎 장비 검색' (Site1 진입점에서만 붙음, 10절). false 면 탭과 화면을 아예 만들지 않음 |
-| `model_io` | 보임 | 모델 저장/불러오기, 캡처 저장 버튼: DPD 아래 기록 칸 맨 윗줄의 [모델 저장…] · [모델 불러오기…] · [캡처 저장…] (6절 · 8절). 이 스위치만 '숨김' 이 아니라 **붙이지 않음** 이다 (원래 프로그램에 없던 버튼) |
+| `discovery` | 보임 | 맨 위 모드 탭 '🔎 장비 검색' (Site1 · Site2 진입점에 붙음, 11절). false 면 탭과 화면을 아예 만들지 않음 |
+| `model_io` | 보임 | 모델 저장/불러오기 · 캡처 저장 · 재생 · Surrogate 비교 · Simulation: DPD 아래 '측정 기록' 카드 제목 줄 오른쪽의 [모델 저장…] · [모델 불러오기…] · [캡처 저장…] · [Surrogate 비교…] 와 `replay:` · `sim:` 주소 (6 · 8 · 9절). 이 스위치만 '숨김' 이 아니라 **붙이지 않음** 이다 (원래 프로그램에 없던 버튼) |
 
 **숨기지 않는 것** (지시받은 숨김 목록에 없음): 장비 탭의 SMW200A · FSW 탭 (DPD 7 카드가 Bench 안에서는 이 주소를 씀), 맨 위 [모두 연결] · [⚙ 장비 설정] · [■ 긴급 정지 (Esc)], 진행 줄의 [■ DPD 측정 중지], DPD 1~8 카드, DPD 기록의 'PA Analyzer 용 엑셀 내보내기' 버튼, Site2 의 PK 게이트 +6V/+25V 버튼, 상태줄의 단축키 안내 글.
 
@@ -80,7 +80,7 @@ DPD 전용 기본값에서 자동 실험 큐만 보이게 (Claude 칸은 숨김)
 
 4. 프로그램을 다시 켠다. 상태줄 (아래) 에 `기능 표시: …` 줄이 잠깐 뜨고, 콘솔 (`run_without_build_site2.bat` 로 켰을 때) 에 `[features] …` 줄이 남는다.
 
-모든 스위치를 `true` 로 하면 원래 프로그램 화면에 새 버튼 [모델 저장…] [모델 불러오기…] [캡처 저장…] 만 더해진 화면이다. `{ "preset": "all", "model_io": false }` 면 원래 프로그램 화면에 장비 검색 탭 · 안전 설정 칸만 더해진 화면이다 (Linux 가상 화면에서 위젯 · 메뉴 · 탭 상태를 비교해 확인함. 그 밖에 다른 점은 창 제목 끝의 버전 표시뿐). 장비 검색 탭은 `"discovery": false` 로 뺄 수 있고 안전 설정 칸은 늘 붙는다.
+모든 스위치를 `true` 로 하면 원래 프로그램 화면에 새 버튼 [모델 저장…] [모델 불러오기…] [캡처 저장…] [Surrogate 비교…] 와 장비 검색 탭 · 안전 설정 칸만 더해진 화면이다. `{ "preset": "all", "model_io": false }` 면 원래 프로그램 화면에 장비 검색 탭 · 안전 설정 칸만 더해진 화면이다 (Linux 가상 화면에서 위젯 · 메뉴 · 탭 상태를 비교해 확인함. 그 밖에 다른 점은 창 제목 끝의 버전 표시뿐). 장비 검색 탭은 `"discovery": false` 로 뺄 수 있고 안전 설정 칸은 늘 붙는다.
 
 ## 4. 버전 표시
 
@@ -106,7 +106,7 @@ DPD 전용 기본값에서 자동 실험 큐만 보이게 (Claude 칸은 숨김)
 | `dpd_model_io.py` | DPD 모델 저장 · 불러오기 · 신호 확인 · 적용 측정 (tkinter 없음, `tests/test_model_io.py`) |
 | `dpd_model_ui.py` | [모델 저장…] [모델 불러오기…] 버튼 (feature_ui 가 DPD 화면을 처음 만들 때 붙임) |
 
-`pa_bench_monitor.py` 를 직접 실행하면 (원래 Site1 실행) 스위치가 적용되지 않는다 (모델 · 캡처 버튼도 없다). 스위치 · 버전 표시 · 모델 · 캡처 버튼이 붙는 진입점은 Site1 = `pa_bench_monitor_site1.py` (`run_without_build_site1.bat`, 9절), Site2 = `pa_bench_monitor_site2.py` (`run_without_build_site2.bat`) 이다. 장비 검색 · 안전 설정 칸은 두 진입점 모두에 붙는다 (9절).
+`pa_bench_monitor.py` 를 직접 실행하면 (원래 Site1 실행) 스위치가 적용되지 않는다 (모델 · 캡처 버튼도 없다). 스위치 · 버전 표시 · 모델 · 캡처 버튼이 붙는 진입점은 Site1 = `pa_bench_monitor_site1.py` (`run_without_build_site1.bat`, 10절), Site2 = `pa_bench_monitor_site2.py` (`run_without_build_site2.bat`) 이다. 장비 검색 · 안전 설정 칸은 두 진입점 모두에 붙는다 (10절).
 
 ## 6. DPD 모델 저장 · 불러오기 (2단계)
 
@@ -115,7 +115,7 @@ DPD 를 다시 학습하지 않는다. 다음 단계 (오프라인 재생, Surro
 
 ### 6.1 사용법
 
-1. DPD 를 실행한다 (6 카드 [▶ DPD 실행] 한 레벨 · 파워 스윕, ILC 결과로 모델, [＋ 이어서 반복]). 끝나면 아래 기록 칸 맨 윗줄의 **[모델 저장…]** → 파일 이름 (기본 `DPD_model_<모델>_<날짜_시각>.npz`).
+1. DPD 를 실행한다 (6 카드 [▶ DPD 실행] 한 레벨 · 파워 스윕, ILC 결과로 모델, [＋ 이어서 반복]). 끝나면 아래 '측정 기록' 카드 제목 줄 오른쪽의 **[모델 저장…]** → 파일 이름 (기본 `DPD_model_<모델>_<날짜_시각>.npz`).
    - 저장되는 것은 **마지막 실행의 마지막 모델** (엔진의 지금 모델과 그 계수) 이다. 측정 표에서 고른 줄이 아니다.
      파워 스윕이면 마지막 SG 레벨의 모델이다. 로그의 `모델 저장: …` 줄에 모델 이름과 저장 때 ACLR 이 나온다.
    - 방식 비교 실행 · ILC 만 (한계 ACLR) · 투톤 · 백오프 뒤에는 엔진에 학습한 모델이 남지 않아 `DPD 를 실행한 뒤에 모델을 저장할 수 있습니다` 가 뜬다 (원래 코드가 비교 뒤 모델을 새로 만듦). 원하는 방식으로 한 번 더 [▶ DPD 실행] 한 뒤 저장한다.
@@ -184,7 +184,7 @@ python -m pytest -q
 
 - `-m correctness` 올바름 검증만, `-m characterization` 현재 동작 고정만, `-m "not gui"` 화면 없는 것만.
 - GUI 테스트는 tkinter 와 화면이 있어야 돈다 (없으면 건너뜀). tkinter 가 다른 파이썬에 있으면 `DPD_GUI_PYTHON` 환경 변수로 그 파이썬을 알려 준다.
-- 가상 화면은 벤치 모니터만큼 크게: `xvfb-run -a -s "-screen 0 1920x1200x24" python -m pytest tests`. `xvfb-run` 기본 (640x480) 이면 창이 좁아 맨 위 줄 오른쪽 [■ 긴급 정지 (Esc)] · DPD 기록 칸 맨 윗줄이 잘려 '보임' 검사가 실패한다 (원래 프로그램도 같은 창 크기에서 같음).
+- 가상 화면은 벤치 모니터만큼 크게: `xvfb-run -a -s "-screen 0 1920x1200x24" python -m pytest tests`. `xvfb-run` 기본 (640x480) 이면 창이 좁아 맨 위 줄 오른쪽 [■ 긴급 정지 (Esc)] · DPD 기록 칸 버튼이 잘려 '보임' 검사가 실패한다 (원래 프로그램도 같은 창 크기에서 같음).
 - 메모리가 작은 PC (4 GB) 에서는 파일별로 나눠 돌린다 (`test_model_io.py` · `test_replay.py` 는 몇 분 걸림).
 - Site1 진입점 · 장비 검색 · 안전 설정: `tests/test_discovery.py` · `tests/test_safety_levels.py` (화면 없음), `tests/test_site1_gui.py` (+ `tests/gui_probe_site1.py`, 화면 필요).
 
@@ -197,7 +197,7 @@ python -m pytest -q
 
 **캡처 저장**
 1. DPD 를 실행한다 (한 레벨 · 파워 스윕 · 이어서 반복 · 불러온 모델 적용 무엇이든). 실행 중 측정마다 (보낸 신호, 정렬된 FSW 출력, 결과 줄) 이 메모리에 쌓인다 (실행마다 새로, 최대 12 쌍: 첫 측정 DPD OFF + 최근 11 개).
-2. 끝나면 기록 칸 맨 윗줄 **[캡처 저장…]** → `DPD_capture_<모델>_<날짜_시각>.npz`. 자동 저장은 없다 (누를 때만). 로그에 `캡처 저장: …` 과 재생 주소 (`replay:<파일>`) 가 나온다.
+2. 끝나면 '측정 기록' 카드 제목 줄 **[캡처 저장…]** → `DPD_capture_<모델>_<날짜_시각>.npz`. 자동 저장은 없다 (누를 때만). 로그에 `캡처 저장: …` 과 재생 주소 (`replay:<파일>`) 가 나온다.
 3. 파일 크기: 데모 NR 신호 (n_sym 8) 4 쌍 약 9 MB (complex64).
 
 **재생**
@@ -227,7 +227,37 @@ python -m pytest -q
 
 장비 주소 · 시리얼 · 경로는 넣지 않는다 (6.3 과 같은 거름). 장비 없이 요약 보기: `python dpd_capture_io.py 캡처.npz`.
 
-## 9. Site1 실행 방법
+## 9. Surrogate PA 비교 · Simulation 모드 (4단계)
+
+캡처 (8절) 의 PA 입력 · 출력 쌍으로 PA 모델 (Surrogate) 을 학습해 파일로 남기고, (1) 예측과 실측을 나란히 비교하고 (2) 장비 없이 그 모델만으로 DPD 를 시험한다 (Simulation 모드).
+학습 · 비교 · Simulation 모두 벤치 PC 안에서만. **Surrogate 파일도 실장비 데이터로 만든 것이라 벤치 밖으로 가져가지 않는다.** 스위치는 `model_io` 를 같이 쓴다.
+
+**비교 창** ('측정 기록' 카드 제목 줄 **[Surrogate 비교…]**, `surrogate_ui.py`)
+1. [캡처 열기…] → 8절의 캡처 파일.
+2. [Surrogate 학습] (화면은 안 멈춤, 데모 캡처 기준 약 50 초) 또는 [Surrogate 열기…] (저장해 둔 것).
+3. 그래프 3 개 (AM/AM · AM/PM · 스펙트럼): 빨강 = DPD 전 (OFF), 파랑 = 위 칸에서 고른 DPD 후 쌍. 실선 = 실측, 점선 = Surrogate 예측.
+4. 표: 쌍마다 ACLR L/U · EVM · Pout 의 실측 · 예측 · 차이 (예측 − 실측), 모델 오차 NMSE · AM/AM · AM/PM. 차이가 허용 (ACLR 1 dB · EVM 0.5 %p · Pout 0.3 dB · NMSE −30 dB · AM/AM 0.3 dB · AM/PM 2°) 보다 크면 그 줄이 빨갛고 차이 앞에 ▲.
+   DPD 후 쌍의 예측 = 그 실행에서 SMW 로 보낸 신호 (같은 DPD 계수로 만든 신호) 를 같은 SMW 레벨로 Surrogate 에 넣은 출력.
+5. [Surrogate 저장…] → `surrogate_<캡처 이름>.npz`. 로그에 Simulation 주소 (`sim:<파일>`) 가 나온다.
+
+**Simulation 모드**
+1. 장비 주소 칸에 `sim:<Surrogate 파일 전체 경로>` (재생의 `replay:` 와 같은 방식, 하나만 넣어도 둘 다).
+2. 1 초 안에 창 제목 끝 **`· ◆ Simulation 모드 (Surrogate PA · 실제 장비 아님)`**, 기록 칸 맨 위 **보라 띠** (재생은 빨강). 장비 IDN 이 `SIM,…`.
+3. 그다음은 평소처럼 [▶ DPD 실행] · [모델 불러오기…]. 실제 장비 연결 (소켓 · VISA) 은 하지 않는다. `sim:` 은 Surrogate 가 준비되기 전에도 가상 주소로만 본다.
+4. 연결 때 지금 설정이 Surrogate 학습 조건과 다르면 `⚠ Simulation 조건 다름: …` (막지 않음).
+
+**모델 고르기** (`surrogate_pa.py`): 정방향 GMP 후보 K5M3L1 · K7M4L2 · K9M4L2 · K7M6L3 를, 마지막 쌍 (가장 최근 DPD 신호) 을 빼고 맞춘 뒤 그 쌍의 ACLR 을 예측한 오차 (hold-out) 로 비교한다. 가장 작은 오차 + 0.1 dB 안에서 계수가 가장 적은 것을 고르고, 전체 쌍으로 다시 맞춘다. numpy 만 쓴다.
+
+**파일 형식** (`pa-surrogate`, 형식 버전 1): `.npz`, pickle 없음.
+
+| 항목 | 내용 |
+|---|---|
+| `meta` | JSON: `format` · `format_version` · `created` · `program` · `model` (GMP K · M · L · lam · n_coef) · `apply` (a_cap = 배운 최대 입력, noise_rel = 맞춤 잔차) · `fs` · `conditions` (캡처 조건, 주소 거름) · `signal` · `capture` (캡처 파일 이름만 · 만든 때 · 쌍 수 · 쌍 이름) · `choose` (후보별 hold-out NMSE · ACLR 오차) · `quality` (쌍마다 NMSE · AM/AM · AM/PM 오차 · ACLR · EVM · Pout 실측/예측/차이, 최악 값) |
+| `w` | GMP 계수 (complex) |
+
+장비 없이 학습 · 품질 보기: `python surrogate_pa.py 캡처.npz [저장.npz]`.
+
+## 10. Site1 실행 방법
 
 Site1 = 원래 PA Bench Monitor 구성 (Vdd E36155A 1 대 + 게이트 N6705C + 외부 전원 ext_psu). 바이어스 순서는 `psu_panel.py` + `ext_psu.py` 그대로다.
 
@@ -247,7 +277,7 @@ Site1 = 원래 PA Bench Monitor 구성 (Vdd E36155A 1 대 + 게이트 N6705C + �
 
 **숨기지 않는 것 (어떤 스위치 조합에서도, 주인 결정)**: 맨 위 바이어스 칸 (POWER 램프 · ■ 바이어스 OFF), [■ 긴급 정지 (Esc)], 전원 이상 경고 (빨간 창 · 파워서플라이 화면으로 가는 경로), 안에 OFF · 정지 버튼이 든 탭 (`feature_ui._nb_hide_unless_off`: Site1 '파워서플라이 연결 · SCPI' 탭의 [드라이버 앰프 OFF] 때문에 `bias=false` 여도 그 탭은 남음, 콘솔 `[features] 안 숨김: …`). 전류 추이 (`psu_trend`) 는 기본 보임이다. GUI 테스트가 Site1 · Site2 에서 `bias=false` 와 여러 조합으로 확인한다.
 
-## 10. 🔎 장비 검색 탭
+## 11. 🔎 장비 검색 탭
 
 맨 위 모드 탭 줄의 '⚡ 파워서플라이' 오른쪽. 장비 화면 자리에 대신 보인다 (내부 화면 상태는 '장비' 그대로라 측정 종류 · 감시 한계 판단이 바뀌지 않음).
 
@@ -261,7 +291,7 @@ Site1 = 원래 PA Bench Monitor 구성 (Vdd E36155A 1 대 + 게이트 N6705C + �
 - 바이어스 순서 · 바이어스 켜짐 · 전원 이상 처리 · 자동 측정 · DPD 측정 중에는 검색 · 식별을 하지 않는다. 다른 GPIB 주소라도 같은 GPIB 줄을 쓰므로 응답 없는 주소의 시간 초과 (1.5 초) 동안 Vdd 전류 읽기가 밀릴 수 있다.
 - VISA 는 파워서플라이 화면이 연 자원 관리자를 쓰되 `ext_psu` · `visa_reconnect` 의 감싼 열기를 거치지 않는다 (검색용 세션이 외부 PK 연동 · 자동 다시 연결 대상이 되지 않게). 검색은 따로 쓰레드에서 돈다.
 
-## 11. 🛡 안전 설정 칸
+## 12. 🛡 안전 설정 칸
 
 파워서플라이 화면 오른쪽 아래, 장비 탭의 SMW200A · FSW 탭 아래에 작은 칸. 왼쪽 = 장비 쪽 값 (읽기 질의만), 오른쪽 = 프로그램 쪽 값 (코드의 값, 표시만).
 
@@ -278,7 +308,7 @@ Site1 = 원래 PA Bench Monitor 구성 (Vdd E36155A 1 대 + 게이트 N6705C + �
 - Site2 (site2 묶음): Vdd `DualPSU` 안의 E3632A 두 대 ('Vdd 앞 장비' · 'Vdd 뒤 장비': `CURR?` · `VOLT:PROT?`), 게이트 `GateMux` 안의 N6705C (CH1~4) · DRV E3631A · PK E3631A (`APPL?` 세 출력) 를 site2 가 이미 연 세션 그대로 같은 통신 쓰레드에서 읽는다 (`safety_ui.psu_parts`). 프로그램 쪽에 Site2 Vdd 앞 · 뒤 최대 · 합 상한 · PK 게이트 출력 · 게이트 배치 (CA CH · 드라이버 앰프 CH).
 - '(확인 필요)' 로 적은 질의 (E36155A OVP · OCP, E3632A OVP) 는 매뉴얼 원문으로 확인하지 못했다. 장비가 모르는 명령이면 그 줄에 '읽기 실패' 가 보이고 다음 질의는 보내지 않는다 (docs/BENCH_SITE1_NOTES.md).
 
-## 12. 새 파일
+## 13. 새 파일
 
 | 파일 | 역할 |
 |---|---|

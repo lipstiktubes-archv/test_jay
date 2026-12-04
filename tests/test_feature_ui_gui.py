@@ -41,14 +41,15 @@ if GUI_PY is None:
     pytest.skip("tkinter 또는 화면 (DISPLAY) 이 없음 - GUI 확인 건너뜀", allow_module_level=True)
 
 
-def probe(tmp_path, name, mode, features=None):
+def probe(tmp_path, name, mode, features=None, env=None):
     appdata = tmp_path / name
     (appdata / "PABenchMonitor").mkdir(parents=True)
     (appdata / "PABenchMonitor" / "settings.json").write_text(json.dumps(DEMO_SETTINGS), encoding="utf-8")
     if features is not None:
         (appdata / "PABenchMonitor" / "features.json").write_text(json.dumps(features), encoding="utf-8")
     out = tmp_path / (name + ".json")
-    r = subprocess.run([GUI_PY, PROBE, str(appdata), mode, str(out)], capture_output=True, text=True, timeout=240)
+    r = subprocess.run([GUI_PY, PROBE, str(appdata), mode, str(out)], capture_output=True, text=True, timeout=400,
+                       env=dict(os.environ, **(env or {})))
     assert r.returncode == 0 and out.exists(), r.stdout[-3000:] + r.stderr[-3000:]
     return json.loads(out.read_text(encoding="utf-8"))
 
@@ -61,7 +62,7 @@ def runs(tmp_path_factory):
                 default=probe(t, "default", "switched"))
 
 
-BUTTONS = ["캡처 저장…", "모델 불러오기…", "모델 저장…"]          # model_io 틀 (오른쪽부터) · 재생 모드 표시는 재생 때만
+BUTTONS = ["Surrogate 비교…", "캡처 저장…", "모델 불러오기…", "모델 저장…"]   # model_io 틀 (오른쪽부터) · 재생/Simulation 표시는 그때만
 
 
 def _strip(s):
@@ -84,7 +85,8 @@ def _same_as_original(o, a, new_ok=False):
             # 숨은 파워서플라이 화면 오른쪽 칸: 안전 설정 칸이 칸 크기를 키워, 원래는 자리가 모자라 안 그려지던 맨 아래 글이
             # 그려짐 (Site1 테스트와 같은 예외). 파워서플라이 화면을 연 'psu' 단계에서는 모두 같아야 함
             diff = [k for k in diff if not (k.startswith(right + ".") and so["widgets"][k][0] == "TLabel")]
-        assert not diff, "%s: 위젯 상태가 다름 %s" % (stage, diff[:10])
+        assert not diff, "%s: 위젯 상태가 다름 %s" % (
+            stage, [(k, so["widgets"][k], sa["widgets"].get(k)) for k in diff[:10]])
         extra = set(sa["widgets"]) - set(so["widgets"])
         assert all(any(n in k for n in allowed) for k in extra), \
             "%s: 새 요소 말고 더 생긴 위젯 %s" % (stage, sorted(k for k in extra if not any(n in k for n in allowed))[:10])
@@ -101,8 +103,27 @@ def test_all_on_equals_original_plus_model_buttons(runs):
     _same_as_original(o, a, new_ok=True)
     mi = a["dpd"]["model_io"]
     assert mi["mapped"] and mi["buttons"] == BUTTONS
-    assert "계수 CSV…" in mi["row_buttons"]                        # 기록 칸 맨 윗줄 (계수 CSV… 와 같은 줄)
+    assert "계수 CSV…" in mi["row_buttons"] and mi["own_row"]      # 원래 버튼 줄 (계수 CSV…) 은 그대로, 새 버튼은 '측정 기록' 제목 줄
     assert o["dpd"]["model_io"] is None
+
+
+def _assert_row_not_clipped(mi):
+    """새 버튼 4 개 ('측정 기록' 제목 줄) + 원래 버튼 줄이 모두 그려지고, 글자 폭만큼 넓고, 줄 · 창 오른쪽 끝을 넘지 않음"""
+    clip = mi["clip"]
+    assert clip and all(len(c) == 7 for c in clip), clip
+    names = [c[0] for c in clip]
+    assert all(b in names for b in BUTTONS) and "계수 CSV…" in names
+    for text, mapped, w, req, right, row_r, win_r in clip:
+        assert mapped, (text, clip)
+        assert w >= req, "%s: 폭 %d < 필요 %d (글자 잘림)" % (text, w, req)
+        assert right <= row_r + 1 and right <= win_r + 1, "%s: 오른쪽 끝 %d > 줄 %d / 창 %d" % (text, right, row_r, win_r)
+
+
+@pytest.mark.parametrize("k", ["default", "all_on"])
+def test_model_io_row_not_clipped_site2(runs, k):
+    """4단계로 버튼이 4 개 ([모델 저장…] [모델 불러오기…] [캡처 저장…] [Surrogate 비교…]) 가 돼도 Site2 화면에서 안 잘림
+    (가상 화면 1920x1200 - docs/FEATURES.md 7절)"""
+    _assert_row_not_clipped(runs[k]["dpd"]["model_io"])
 
 
 def test_all_on_model_io_off_equals_original(tmp_path, runs):
@@ -299,6 +320,47 @@ def test_replay_mode_end_to_end(tmp_path):
     assert min(x["worst"] for x in r["rows2"][1:]) < off2 - 6.0
     assert r["sock_calls"] == []
     assert not [s for s in r["shown"] if s[0] == "showerror" and "openpyxl" not in s[1]], r["shown"]   # openpyxl 없는 테스트 파이썬: 보관함 엑셀만
+
+
+def test_surrogate_compare_and_simulation_end_to_end(tmp_path):
+    """4단계: 데모로 DPD → [캡처 저장…] → [Surrogate 비교…] 창 (캡처 열기 · 학습 · 표 · 그래프 · 저장 · 화면 찍기)
+    → Bench 주소 sim:<Surrogate> → 보라 띠 · 창 제목 'Simulation 모드' → DPD 가 Surrogate 장비로 돎
+    → replay: 로 바꾸면 빨간 재생 표시 → demo 로 되돌리면 꺼짐. 그동안 소켓 연결 시도 0 번"""
+    shot = tmp_path / "shot.png"
+    d = probe(tmp_path, "sim", "sim_run", env={"SUR_SHOT": str(shot)})
+    r = d["sim_run"]
+    assert "error" not in r, r
+    assert r["ok1"] and r["ok2"] and r["saved"] and r["again"]
+    assert "Surrogate" in r["win_title"]
+    # 비교 표: 쌍 3 개 (OFF · DPD 1 · DPD 2) × 7 줄, 열 = 구분 · 쌍 · 항목 · 실측 · 예측 · 차이
+    assert len(r["table"]) == 3 * 7 and all(len(x) == 6 for x in r["table"])
+    kinds = sorted(set(x[0] for x in r["table"]))
+    assert kinds == ["DPD 전", "DPD 후"]
+    aclr = [x for x in r["table"] if x[2].startswith("ACLR")]
+    assert len(aclr) == 6
+    for x in aclr:                                                    # 데모: 예측 − 실측 이 1 dB 안 (test_surrogate 근거)
+        assert abs(float(x[5].replace("▲ ", ""))) < 1.0, x
+        assert abs(float(x[4]) - float(x[3]) - float(x[5].replace("▲ ", ""))) < 0.02
+    assert all("big" not in t for t in r["tags"])                      # 데모는 빨간 줄 없음
+    assert r["big"].startswith("차이가 허용 안")
+    assert r["plots"] == [4, 4, 4]                                     # OFF · DPD 후 × 실측 · 예측
+    # Simulation 표시
+    assert "Simulation 모드" in r["title_sim"] and "재생 모드" not in r["title_sim"]
+    assert "Simulation" not in r["title0"] and "Simulation" not in r["title_after"]
+    assert r["mark"]["mapped"] and "gui_surrogate.npz" in r["mark"]["text"] and "Simulation" in r["mark"]["text"]
+    assert r["mark"]["bg"].lower() == "#6a1b9a"                         # 재생 (빨강 #c62828) 과 다른 색
+    assert r["mark_replay"]["bg"].lower() == "#c62828"
+    assert "재생 모드" in r["mark_replay"]["title"] and "Simulation" not in r["mark_replay"]["title"]
+    assert not r["mark_after"]
+    assert all(s.startswith("SIM") for s in r["idn"]) and len(r["idn"]) == 2
+    assert [x["label"] for x in r["rows2"]] == ["DPD OFF", "DPD 1", "DPD 2"]
+    off1, off2 = r["rows1"][0]["worst"], r["rows2"][0]["worst"]
+    assert abs(off2 - off1) < 0.5
+    assert min(x["worst"] for x in r["rows2"][1:]) < off2 - 6.0
+    assert r["sock_calls"] == []
+    assert not [s for s in r["shown"] if s[0] == "showerror" and "openpyxl" not in s[1]], r["shown"]   # openpyxl 없는 테스트 파이썬: 보관함 엑셀만
+    if r["shot"] and not str(r["shot"]).startswith("실패"):            # 화면 찍기 (X 서버가 32 비트일 때)
+        assert shot.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n" and shot.stat().st_size > 10000
 
 
 def test_title_has_build_version(runs):

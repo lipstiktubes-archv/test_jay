@@ -4,7 +4,7 @@
 붙이는 곳: feature_ui.apply_bench 가 DPD 화면 (pa_dpd_tester.App) 을 처음 만들 때 attach(dpd) 를 부른다.
 스위치 'model_io' (features.py) 가 false 면 붙이지 않는다. pa_dpd_tester.py 는 고치지 않는다.
 
-버튼 자리: 아래 기록 칸 맨 윗줄 (계수 CSV… · 엑셀 저장… 버튼들과 같은 줄).
+버튼 자리: 아래 '측정 기록' 카드 제목 줄 오른쪽 (원래 비어 있음 · 기록 칸 높이 그대로).
 - [모델 저장…]   마지막 DPD 결과의 모델 (계수 포함) 을 .npz 로 저장. 측정 중에는 안 됨.
 - [모델 불러오기…] 파일을 읽어 요약 · 신호 확인을 보여 주고, 예를 고르면 지금 신호에 그대로 적용해 측정
                   (DPD OFF → 불러온 모델, SG = 저장 때 레벨). 실행 줄 · 중지 · Bench 알림은 [DPD 실행] 과 같은 길 (App.start).
@@ -20,6 +20,7 @@ FRAME_NAME = "model_io"            # 위젯 이름 (테스트가 이 이름으�
 SAVE_TEXT = "모델 저장…"
 LOAD_TEXT = "모델 불러오기…"
 CAP_TEXT = "캡처 저장…"             # 3단계: 마지막 실행의 PA 입력 · 출력 쌍 (dpd_capture_io)
+SUR_TEXT = "Surrogate 비교…"        # 4단계: Surrogate PA 예측 vs 실측 창 (surrogate_ui)
 ANCHOR_TEXT = "계수 CSV…"           # 이 버튼이 있는 줄에 붙임
 
 
@@ -44,23 +45,36 @@ def _anchor_row(dpd):
 def attach(dpd):
     """DPD 화면에 버튼 두 개를 붙임 → 만든 틀 (이미 있으면 그것)"""
     row = _anchor_row(dpd)
-    old = row.children.get(FRAME_NAME)
+    old = getattr(dpd, "model_io_frame", None)
     if old is not None:
         return old
-    fr = ttk.Frame(row, name=FRAME_NAME, style="Card.TFrame")
+    # 새 버튼은 '측정 기록' 카드 제목 줄 오른쪽 (비어 있음) 에 둔다.
+    # - 원래 버튼 줄 (계수 CSV… …) 에 같이 두면 창 폭 1560 px 쯤에서 원래 버튼 8 개에 밀려 [모델 불러오기…] [모델 저장…] 이
+    #   폭 1 px 로 사라지고 [캡처 저장…] 글자가 잘렸다 (4단계 GUI 테스트 _clip_rows)
+    # - 원래 버튼 줄 위에 새 줄을 더하면 기록 칸이 높아져 위 그래프 칸 맨 아래 버튼 하나가 1200 px 화면에서 안 그려졌다
+    rec = getattr(dpd, "rec_card", None)
+    head = getattr(getattr(rec, "right", None), "master", None)
+    if head is not None:
+        holder = ttk.Frame(head, name=FRAME_NAME + "_row", style="Card.TFrame")
+        holder.pack(side="right", padx=(8, 8), before=rec.right)
+    else:                                             # 카드 모양이 다르면 원래 버튼 줄 위 새 줄
+        holder = ttk.Frame(row.master, name=FRAME_NAME + "_row", style="Card.TFrame")
+        holder.pack(side="top", fill="x", pady=(0, 4), before=row)
+    fr = ttk.Frame(holder, name=FRAME_NAME, style="Card.TFrame")
     fr.pack(side="right", padx=(4, 0))
+    ttk.Button(fr, text=SUR_TEXT, command=lambda: open_compare(dpd)).pack(side="right", padx=(4, 0))
     ttk.Button(fr, text=CAP_TEXT, command=lambda: save_capture(dpd)).pack(side="right", padx=(4, 0))
     ttk.Button(fr, text=LOAD_TEXT, command=lambda: load_model(dpd)).pack(side="right", padx=(4, 0))
     ttk.Button(fr, text=SAVE_TEXT, command=lambda: save_model(dpd)).pack(side="right", padx=(4, 0))
     # 3단계: 재생 모드 표시 (장비 주소가 replay:… 이면 보임) - 기록 칸 맨 위 빨간 띠 (버튼 줄 위, 창이 좁아도 안 밀림) + 창 제목 끝
     lbl = tk.Label(row.master, name=FRAME_NAME + "_replay", text="", fg="#ffffff", bg="#c62828",
                    font=("TkDefaultFont", 10, "bold"), padx=6, anchor="w")
-    lbl._replay_before = row
+    lbl._replay_before = holder if holder.master is row.master else row
     dpd.model_io_frame = fr
     dpd.replay_mark = lbl
-    try:                                              # 캡처 모으기 · replay: 주소 연결 (instruments / dpd_engine 을 바깥에서 감쌈)
-        import replay_bench
-        replay_bench.install()
+    try:                                              # 캡처 모으기 · replay: · sim: 주소 연결 (instruments / dpd_engine 을 바깥에서 감쌈)
+        import surrogate_pa
+        surrogate_pa.install()                        # = replay_bench.install() + sim: 등록
     except Exception as e:
         _log(dpd, "⚠ 재생 · 캡처 준비 실패: %s: %s" % (type(e).__name__, e))
     _replay_tick(dpd)
@@ -69,45 +83,67 @@ def attach(dpd):
 
 # ------------------------------------------------------------------ 3단계: 재생 모드 표시
 REPLAY_TITLE = " · ⟲ 재생 모드 (실제 장비 아님)"
+SIM_TITLE = " · ◆ Simulation 모드 (Surrogate PA · 실제 장비 아님)"     # 4단계
+REPLAY_BG, SIM_BG = "#c62828", "#6a1b9a"                               # 재생 = 빨강 · Simulation = 보라
+MODE_TITLES = (REPLAY_TITLE, SIM_TITLE)
 
 
-def replay_state(dpd):
-    """지금 장비 주소가 replay:… 이면 캡처 파일 이름, 아니면 None"""
+def mode_state(dpd):
+    """지금 장비 주소가 가상 장비면 ('replay' | 'sim', 파일 이름), 아니면 None"""
     import replay_bench
     for k in ("smw", "fsw"):
         try:
             h = dpd.dev_addr(k)[0]
         except Exception:
             h = ""
-        pth = replay_bench.replay_path(h)
-        if pth:
-            return os.path.basename(pth.replace("\\", "/")) or "?"
+        t = replay_bench.target(h)
+        if t:
+            return ("sim" if t[0] == replay_bench.SIM_PREFIX else "replay"), (os.path.basename(t[1].replace("\\", "/")) or "?")
     return None
 
 
+def replay_state(dpd):
+    """지금 장비 주소가 replay:… 이면 캡처 파일 이름, 아니면 None"""
+    st = mode_state(dpd)
+    return st[1] if st and st[0] == "replay" else None
+
+
 def _replay_tick(dpd, ms=1000):
-    """1 초마다 (화면 스레드) 주소 칸을 보고 재생 모드 표시를 켜고 끔"""
+    """1 초마다 (화면 스레드) 주소 칸을 보고 재생 · Simulation 모드 표시를 켜고 끔"""
     try:
-        name = replay_state(dpd)
+        st = mode_state(dpd)
         lbl = dpd.replay_mark
         root = dpd.root.winfo_toplevel()
         t = root.title()
-        if name:
-            txt = "⟲ 재생 모드: 캡처 %s 로 만든 PA (실제 장비 아님)" % name
-            if lbl.cget("text") != txt:
-                lbl.configure(text=txt)
+        if st:
+            kind, name = st
+            if kind == "sim":
+                txt, bg, title = "◆ Simulation 모드: Surrogate %s 를 PA 자리에 둔 가상 장비 (실제 장비 아님)" % name, SIM_BG, SIM_TITLE
+            else:
+                txt, bg, title = "⟲ 재생 모드: 캡처 %s 로 만든 PA (실제 장비 아님)" % name, REPLAY_BG, REPLAY_TITLE
+            if lbl.cget("text") != txt or lbl.cget("bg") != bg:
+                lbl.configure(text=txt, bg=bg)
             if not lbl.winfo_manager():
                 lbl.pack(side="top", fill="x", pady=(0, 4), before=lbl._replay_before)
-            if REPLAY_TITLE not in t:
-                root.title(t + REPLAY_TITLE)
-            if not getattr(dpd, "_replay_logged", None) == name:
-                dpd._replay_logged = name
-                _log(dpd, "⟲ 재생 모드: 장비 주소가 replay:%s → 실제 장비 대신 캡처로 만든 PA 로 측정합니다" % name)
+            for o in MODE_TITLES:
+                if o != title and o in t:
+                    t = t.replace(o, "")
+                    root.title(t)
+            if title not in t:
+                root.title(t + title)
+            if not getattr(dpd, "_replay_logged", None) == st:
+                dpd._replay_logged = st
+                if kind == "sim":
+                    _log(dpd, "◆ Simulation 모드: 장비 주소가 sim:%s → 실제 장비 없이 Surrogate PA 로 측정합니다" % name)
+                else:
+                    _log(dpd, "⟲ 재생 모드: 장비 주소가 replay:%s → 실제 장비 대신 캡처로 만든 PA 로 측정합니다" % name)
         else:
             if lbl.winfo_manager():
                 lbl.pack_forget()
-            if REPLAY_TITLE in t:
-                root.title(t.replace(REPLAY_TITLE, ""))
+            for o in MODE_TITLES:
+                if o in t:
+                    t = t.replace(o, "")
+                    root.title(t)
             dpd._replay_logged = None
     except Exception:
         pass
@@ -257,7 +293,28 @@ def condition_diffs(L, p):
             out += ["(재생 캡처) " + d for d in CIO.model_vs_conditions(L, cap.cond, "캡처")]
     except Exception as e:
         out.append("재생 캡처 조건을 못 읽음: %s" % e)
+    try:                                                # 4단계: sim: 이면 Surrogate 의 학습 조건
+        import replay_bench
+        for h in (p.get("smw_host"), p.get("fsw_host")):
+            t = replay_bench.target(h)
+            if t and t[0] == replay_bench.SIM_PREFIX:
+                import surrogate_pa
+                sur = surrogate_pa.load(t[1])
+                out += ["(Surrogate) " + d for d in CIO.model_vs_conditions(L, sur.cond or {}, "Surrogate")]
+                break
+    except Exception as e:
+        out.append("Surrogate 조건을 못 읽음: %s" % e)
     return out
+
+
+def open_compare(dpd):
+    """4단계: Surrogate 비교 창"""
+    try:
+        import surrogate_ui
+        return surrogate_ui.open_window(dpd)
+    except Exception as e:
+        messagebox.showerror(APP, "Surrogate 비교 창을 못 염: %s: %s" % (type(e).__name__, e), parent=_parent(dpd))
+        return None
 
 
 def start_loaded(dpd, L, allow_other_signal=False):

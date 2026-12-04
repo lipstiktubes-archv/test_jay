@@ -25,7 +25,7 @@ import numpy as np
 import dpd_core as C
 import dpd_capture_io as CIO
 
-PREFIX = "replay:"
+PREFIX = CIO.REPLAY_PREFIX         # 'replay:' (앞글자는 dpd_capture_io 한 곳에서 정함)
 PA_K, PA_M, PA_L = 7, 4, 2          # 정방향 GMP 크기 (데모 PA 로 맞춤 잔차 · 재생 ACLR 을 보고 고름 - 보고서)
 FIT_PER_PAIR = 60000                # 쌍마다 맞춤에 쓰는 샘플 수 (신호 전체에 고르게)
 CLIP_MARGIN = 1.0                   # 입력 크기 상한 = 캡처 최대 입력 × 이 값
@@ -45,6 +45,37 @@ def replay_path(host):
 
 def is_replay(*hosts):
     return any(replay_path(h) for h in hosts)
+
+
+# 가상 장비 주소 앞글자 → 벤치 만드는 함수 (path → 벤치). 4단계 Simulation (sim:) 이 surrogate_pa.py 에서 등록
+VIRTUAL = {}
+SIM_PREFIX = CIO.SIM_PREFIX                  # 'sim:' (surrogate_pa.PREFIX 와 같은 값 · 한 곳) - 등록 전이어도 늘 가상 주소로 봄 (실제 장비 쪽으로 새지 않게)
+
+
+def register(prefix, bench_factory):
+    VIRTUAL[prefix.lower()] = bench_factory
+
+
+def target(host):
+    """'replay:<파일>' · 'sim:<파일>' 등 가상 장비 주소 → (앞글자, 경로), 아니면 None"""
+    h = str(host or "").strip().strip("'\"")
+    hl = h.lower()
+    for pre in [PREFIX, SIM_PREFIX] + [k for k in VIRTUAL if k not in (PREFIX, SIM_PREFIX)]:
+        if hl.startswith(pre):
+            return pre, h[len(pre):].strip().strip("'\"")
+    return None
+
+
+def make_bench(*hosts):
+    """주소 중 처음 나온 가상 장비 주소로 벤치 (없으면 None)"""
+    for h in hosts:
+        t = target(h)
+        if t:
+            if t[0] == SIM_PREFIX and SIM_PREFIX not in VIRTUAL:
+                import surrogate_pa                  # Simulation 장비 등록 (surrogate_pa.install)
+                register(SIM_PREFIX, surrogate_pa.SimBench)
+            return VIRTUAL.get(t[0], ReplayBench)(t[1])
+    return None
 
 
 class ReplayError(RuntimeError):
@@ -126,6 +157,8 @@ def pa_for(path):
 
 # ------------------------------------------------------------------ 재생 장비 (DemoSMW · DemoFSW 와 같은 모양)
 class ReplayBench:
+    idn_tag, mode_name = "REPLAY", "재생"
+
     def __init__(self, path, seed=11):
         try:
             self.cap, self.pa = pa_for(path)
@@ -149,7 +182,7 @@ class ReplayBench:
 class ReplaySMW:
     def __init__(self, bench):
         self.b = bench
-        self.idn = "REPLAY,SMW200A (재생: %s)" % bench.name
+        self.idn = "%s,SMW200A (%s: %s)" % (bench.idn_tag, bench.mode_name, bench.name)
 
     def load_wave(self, wv_bytes, freq, level, rf_on=True):
         import tempfile
@@ -168,7 +201,8 @@ class ReplaySMW:
         cf = b.cap.cond.get("freq_ghz")
         if cf and freq and abs(freq / 1e9 - float(cf)) > 1e-6 and not getattr(b, "_freq_warned", False):
             b._freq_warned = True
-            self.log("  ⚠ 재생: 캡처는 %.4g GHz 에서 잰 PA → 지금 %.4g GHz 로 보내도 캡처 때 PA 그대로" % (float(cf), freq / 1e9))
+            self.log("  ⚠ %s: 캡처는 %.4g GHz 에서 잰 PA → 지금 %.4g GHz 로 보내도 캡처 때 PA 그대로"
+                     % (b.mode_name, float(cf), freq / 1e9))
 
     def set_level(self, level):
         self.b.level = level
@@ -183,7 +217,7 @@ class ReplaySMW:
 class ReplayFSW:
     def __init__(self, bench):
         self.b = bench
-        self.idn = "REPLAY,FSW (재생: %s)" % bench.name
+        self.idn = "%s,FSW (%s: %s)" % (bench.idn_tag, bench.mode_name, bench.name)
         self.fs = bench.cap.fs or 491.52e6
         self.last = None
 
@@ -212,7 +246,7 @@ class ReplayFSW:
         pass
 
     def show_like(self, freq=None, att=None, rbw=None, ref=None, span=None):
-        return "Spectrum (재생)"
+        return "Spectrum (%s)" % self.b.mode_name
 
     def mod_aclr(self, freq=None, rbw=None, att=None):
         """재생: 마지막 I/Q 로 계산 (진짜 FSW 의 스펙트럼 ACLR 대신)"""
@@ -252,7 +286,7 @@ class ReplayFSW:
         y1, n_clip = b.pa(u) if callable(getattr(b, "pa", None)) else (None, 0)
         if n_clip:
             b.n_clip += n_clip
-            b.log("  ⚠ 재생: 입력 %d 샘플이 캡처 최대 입력보다 큼 → 그 크기에서 자름 (캡처 밖 범위)" % n_clip)
+            b.log("  ⚠ %s: 입력 %d 샘플이 캡처 최대 입력보다 큼 → 그 크기에서 자름 (캡처 밖 범위)" % (b.mode_name, n_clip))
         reps = int(np.ceil(n / len(y1))) + 1
         y = np.tile(y1, reps)
         s0 = int(b.rng.integers(0, len(y1)))
@@ -272,6 +306,9 @@ def open_replay(path):
     return ReplaySMW(b), ReplayFSW(b)
 
 
+register(PREFIX, ReplayBench)
+
+
 # ------------------------------------------------------------------ 설치 (바깥에서 감싸기)
 _done = {}
 
@@ -282,8 +319,8 @@ def _guard_socket(cls):
     orig = cls.__init__
 
     def __init__(self, host, *a, **k):
-        if replay_path(host) is not None:
-            raise ReplayError("재생 모드 주소 (replay:…) 로는 실제 장비에 연결하지 않음")
+        if target(host) is not None:
+            raise ReplayError("가상 장비 주소 (replay: · sim:) 로는 실제 장비에 연결하지 않음")
         return orig(self, host, *a, **k)
     cls.__init__ = __init__
     cls._replay_guard = True
@@ -298,9 +335,9 @@ def install():
         orig_open = I.open_pair
 
         def open_pair(smw_host, fsw_host, smw_port=5025, fsw_port=5025):
-            path = replay_path(smw_host) or replay_path(fsw_host)
-            if path:
-                return open_replay(path)
+            b = make_bench(smw_host, fsw_host)          # 둘 중 하나라도 가상 장비 주소면 둘 다 가상 (실장비와 섞이지 않음)
+            if b is not None:
+                return ReplaySMW(b), ReplayFSW(b)
             ACTIVE["path"] = None
             return orig_open(smw_host, fsw_host, smw_port, fsw_port)
         I.open_pair = open_pair
@@ -308,7 +345,7 @@ def install():
             f0 = getattr(I, nm)
 
             def f(host, *a, _f0=f0, **k):
-                if replay_path(host) is not None:
+                if target(host) is not None:
                     return _f0("demo", *a, **k)
                 return _f0(host, *a, **k)
             setattr(I, nm, f)
@@ -320,13 +357,13 @@ def install():
         def connect_one(self, which):
             if getattr(self, which) is not None:
                 return getattr(self, which)
-            path = replay_path(self.p.get("smw_host")) or replay_path(self.p.get("fsw_host"))
-            if not path:
+            hosts = (self.p.get("smw_host"), self.p.get("fsw_host"))
+            if not any(target(h) for h in hosts):
                 return orig_one(self, which)
             other = getattr(self, "fsw" if which == "smw" else "smw")
             b = getattr(other, "b", None) if other is not None else None
-            if not isinstance(b, ReplayBench):
-                b = ReplayBench(path)
+            if b is None or not hasattr(b, "mode_name"):
+                b = make_bench(*hosts)
             d = (ReplaySMW if which == "smw" else ReplayFSW)(b)
             d.log = self.log
             setattr(self, which, d)
@@ -344,9 +381,13 @@ def install():
                 pa = b.pa
                 self.log("  ⟲ 재생 모드: 캡처 %s (%d 쌍) · PA 모델 GMP K%d M%d L%d · 맞춤 잔차 %s dB · 입력 상한 %.3g"
                          % ((b.name, pa.n_pairs) + tuple(pa.kml) + (" / ".join("%.1f" % v for v in pa.fit_db), pa.a_max)))
+            elif new and b is not None and hasattr(b, "mode_name") and hasattr(b, "describe"):
+                b.log = self.log
+                self.log("  " + b.describe())
+            if new and b is not None and hasattr(b, "mode_name"):
                 diff = CIO.compare_conditions(b.cap.cond, self.p, "캡처", "지금")
                 for d_ in diff:
-                    self.log("  ⚠ 재생 조건 다름: %s" % d_)
+                    self.log("  ⚠ %s 조건 다름: %s" % (b.mode_name, d_))
         E.Engine._connect0 = _connect0
     if not _done.get("rto") and "rto" in sys.modules:
         _done["rto"] = True

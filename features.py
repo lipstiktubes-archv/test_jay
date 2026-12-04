@@ -32,7 +32,8 @@ SWITCHES = {
     "dpd_queue":     (False, "DPD 9 카드 '자동 실험 (큐)' 전체"),
     "claude":        (False, "9 카드 안 'Claude FSW 제어' 와 'Claude 설명' 칸"),
     "discovery":     (True,  "맨 위 모드 탭 '🔎 장비 검색' (*IDN? 검색 · 역할 제안 · 식별, Site1 진입점에서 붙음)"),
-    "model_io":      (True,  "모델 저장/불러오기, 캡처 저장 버튼 (DPD 아래 기록 칸 · dpd_model_ui.py)"),
+    "model_io":      (True,  "모델 저장/불러오기, 캡처 저장 · 재생 · Surrogate 비교 · Simulation "
+                             "(DPD 아래 기록 칸 버튼 · replay: / sim: 주소 · dpd_model_ui.py)"),
 }
 
 DPD_ONLY = {k: v[0] for k, v in SWITCHES.items()}

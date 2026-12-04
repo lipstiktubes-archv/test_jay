@@ -1,7 +1,7 @@
 # Site1 벤치에서 확인할 항목 (dpd-site1)
 
 그림이 들어간 벤치 체크리스트는 따로 새로 쓴다. 여기는 Site1 에서 사람이 확인할 항목 목록만 둔다.
-장비 없이 (Linux 가상 화면 · 데모 장비) 확인한 것은 docs/FEATURES.md 9 ~ 11절. 이번 벤치 (Site2 구성) 는 docs/BENCH_SITE2_NOTES.md.
+장비 없이 (Linux 가상 화면 · 데모 장비) 확인한 것은 docs/FEATURES.md 10 ~ 12절. 이번 벤치 (Site2 구성) 는 docs/BENCH_SITE2_NOTES.md.
 
 ## 1. 코드가 가정하는 Site1 장비 구성 (맞는지 표시)
 
