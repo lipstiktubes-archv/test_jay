@@ -481,6 +481,17 @@ def run_loaded(eng, loaded, allow_other_signal=False, use_saved_sg=True):
         if not allow_other_signal:
             raise SignalMismatch(msg + " → 1 카드 신호를 저장 때와 같게")
         eng.log("  ⚠ " + msg + " (그대로 적용)")
+    loaded.cond_diff = []
+    try:                                              # 3단계 '조건 다름' 경고 (막지 않음): 지금 설정 · 재생 캡처 조건과 비교
+        import dpd_capture_io as CIO
+        loaded.cond_diff = CIO.model_vs_conditions(loaded, p, "지금")
+        cap = getattr(getattr(eng.fsw, "b", None), "cap", None)
+        if cap is not None and hasattr(cap, "cond"):
+            loaded.cond_diff += ["(재생 캡처) " + d for d in CIO.model_vs_conditions(loaded, cap.cond, "캡처")]
+        for d in loaded.cond_diff:
+            eng.log("  ⚠ 조건 다름: %s" % d)
+    except Exception as e:
+        eng.log("  (조건 비교 못 함: %s)" % e)
     ex = loaded.extra()
     ap = loaded.meta.get("apply") or {}
     base = {k: p.get(k) for k in ("sg_dbm", "peak_lim_db")}
