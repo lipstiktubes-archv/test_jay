@@ -1,0 +1,159 @@
+# -*- coding: utf-8 -*-
+"""Site1 진입점 (pa_bench_monitor_site1) 을 실제 창으로 확인 (tkinter + 화면 필요, 없으면 건너뜀)
+
+새 프로세스에서 tests/gui_probe_site1.py 를 데모 설정으로 띄운다. 실제 장비에는 연결하지 않는다
+(주소 demo / DEMO, 장비 검색은 가짜 장비).
+
+- 모두 켬 (preset all) = 원래 Site1 (python pa_bench_monitor.py) 화면 + 새 화면 요소 (장비 검색 탭 · 안전 설정 칸) 만 더해짐
+- 파일 없음 = DPD 전용 기본값: Site2 와 같은 요소가 숨고 Site1 외부 전원 · 바이어스 칸은 남음
+- 장비 검색: *IDN? 만 · 감시 중 장비 건너뜀 · 식별 = 글자 · 삐 · 지움만 · 적용은 확인 뒤
+- 안전 설정: 장비에 쓰기 명령 없음 · 바이어스 켜짐이면 장비 값 안 읽음
+"""
+import json
+import os
+import subprocess
+
+import pytest
+
+from test_feature_ui_gui import GUI_PY  # tkinter · 화면 확인 (없으면 그 모듈이 건너뜀)
+
+pytestmark = [pytest.mark.gui, pytest.mark.correctness]
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROBE = os.path.join(HERE, "gui_probe_site1.py")
+DEMO_SETTINGS = {"smw_host": "demo", "fsw_host": "demo", "psu_host": "demo", "psu_e_addr": "DEMO", "psu_n_addr": "DEMO"}
+NEW = ("disc_tab", "discovery_host", "safety_")
+
+
+def probe(tmp_path, name, mode, features=None):
+    appdata = tmp_path / name
+    (appdata / "PABenchMonitor").mkdir(parents=True)
+    (appdata / "PABenchMonitor" / "settings.json").write_text(json.dumps(DEMO_SETTINGS), encoding="utf-8")
+    if features is not None:
+        (appdata / "PABenchMonitor" / "features.json").write_text(json.dumps(features), encoding="utf-8")
+    out = tmp_path / (name + ".json")
+    r = subprocess.run([GUI_PY, PROBE, str(appdata), mode, str(out)], capture_output=True, text=True, timeout=240)
+    assert r.returncode == 0 and out.exists(), r.stdout[-3000:] + r.stderr[-3000:]
+    return json.loads(out.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def runs(tmp_path_factory):
+    t = tmp_path_factory.mktemp("gui1")
+    return dict(original=probe(t, "original", "original"),
+                all_on=probe(t, "all_on", "switched", {"preset": "all"}),
+                default=probe(t, "default", "switched"))
+
+
+def test_site1_path_has_no_site2(runs):
+    for k in ("original", "all_on", "default"):
+        assert runs[k]["site2_installed"] is False and runs[k]["site2_loaded"] is False
+        assert runs[k]["has_ext_psu"] is True                       # Site1 외부 전원 (ext_psu) 이 붙음
+
+
+def test_all_on_equals_original_plus_new(runs):
+    o, a = runs["original"], runs["all_on"]
+    for stage in ("start", "dpd", "psu"):
+        wo, wa = o[stage]["widgets"], a[stage]["widgets"]
+        assert set(wo) <= set(wa), "%s: 원래 위젯이 없어짐" % stage
+        diff = [k for k in wo if wo[k] != wa[k]]
+        if stage != "psu":
+            # 숨은 파워서플라이 화면 오른쪽 칸: 안전 설정 칸이 칸 크기를 키워, 원래는 자리가 모자라 안 그려지던 (pack 이 unmap)
+            # 맨 아래 글이 그려짐. 파워서플라이 화면을 연 'psu' 단계에서는 모두 같아야 함
+            right = a["start"]["safety"]["boxes"]["psu"]["parent"]
+            diff = [k for k in diff if not (k.startswith(right + ".") and wo[k][0] == "TLabel")]
+        assert not diff, "%s: 위젯 상태가 다름 %s" % (stage, diff[:10])
+        extra = [k for k in wa if k not in wo]
+        assert extra and all(any(n in k for n in NEW) for k in extra), [k for k in extra if not any(n in k for n in NEW)][:10]
+        for k in o[stage]:
+            if k not in ("widgets", "title", "features_log", "discovery", "safety"):
+                assert o[stage][k] == a[stage][k], "%s.%s" % (stage, k)
+    assert o["after_pulse_request"] == a["after_pulse_request"] == {"view": "pulse"}
+    assert o["start"]["discovery"] == {"attached": False}
+    assert a["start"]["discovery"]["tab_mapped"] is True and a["start"]["safety"]["attached"]
+
+
+def test_titles(runs):
+    assert "Site1" not in runs["original"]["start"]["title"]
+    for k in ("all_on", "default"):
+        t = runs[k]["start"]["title"]
+        assert "Site1" in t and "dpd-only" in t and t.startswith(runs["original"]["start"]["title"])
+
+
+def test_default_hides_bench_keeps_bias_and_safety(runs):
+    d = runs["default"]
+    s = d["start"]
+    assert s["view"] == "dpd"
+    assert s["view_btns"] == {"pulse": False, "mod": False, "dpd": True, "equip": True, "psu": True}
+    assert s["discovery"]["tab_mapped"] is True and s["discovery"]["shown"] is False
+    assert s["chips"]["rto"] is False and s["btn_cur"] is False
+    assert s["bias_box"] is True
+    assert "■ 바이어스 OFF" in s["bias_buttons"] and "▶ 바이어스 ON" in s["bias_buttons"]
+    assert "▶▶ ON + 측정" not in s["bias_buttons"]
+    assert s["mini_trend"] is False and s["psu_trend"] is False
+    assert [c[0] for c in s["trend_parent_children"]] == ["Canvas"]   # 숨기는 추이 틀에 OFF 버튼 · 경고 없음
+    tabs = dict(s["equip_tabs"])
+    assert tabs["RTO2044 (전류)"] == "hidden" and tabs["파워서플라이 연결 · SCPI"] == "normal"
+    assert not any("숨기지 못함" in x for x in s["features_log"] + d["dpd"]["features_log"])
+    # 파워서플라이 화면: 안전 설정 칸 보임
+    ps = d["psu"]["widgets"]
+    assert any("safety_psu" in k and v[1] for k, v in ps.items())
+    assert d["after_pulse_request"] == {"view": "dpd"}
+
+
+def test_discovery_switch_off(tmp_path):
+    d = probe(tmp_path, "nodisc", "switched", {"discovery": False})
+    assert d["start"]["discovery"] == {"attached": False}
+    assert d["start"]["safety"]["attached"] is True
+    assert not any("disc_tab" in k for k in d["start"]["widgets"])
+
+
+@pytest.fixture(scope="module")
+def ex(tmp_path_factory):
+    return probe(tmp_path_factory.mktemp("gui1x"), "ex", "exercise")
+
+
+def test_discovery_tab_flow(ex):
+    assert ex["disc_open"] == {"attached": True, "shown": True, "host_mapped": True, "tab_mapped": True, "view": "equip"}
+    assert ex["scan_refused"].startswith("검색 안 함: 바이어스")
+    rows = {r["addr"]: r for r in ex["rows"]}
+    assert rows["GPIB0::6::INSTR"]["model"] == "E36155A" and rows["192.0.2.12"]["model"] == "FSW-26"
+    assert rows["ASRL1::INSTR"]["state"] == "skip"
+    # 식별 버튼: 매뉴얼로 확인한 모델 (E3631A) 만 켜짐
+    assert ex["id_btn"] == {"GPIB0::6::INSTR": "disabled", "GPIB0::5::INSTR": "disabled", "GPIB0::7::INSTR": "normal",
+                            "ASRL1::INSTR": "disabled", "192.0.2.12": "disabled"}
+    # 시리얼은 화면 표에만 (상태 줄 기록에 없음)
+    assert not any("MY11111111" in x or "MY22222222" in x for x in ex["status_log"])
+    assert ex["after_psu"]["view"] == "psu" and ex["after_psu"]["host_mapped"] is False
+
+
+def test_identify_sends_no_output_voltage_current_protection(ex):
+    log = ex["backend_log"]
+    scan_part = [c for a, k, c in log if k in ("query", "write") and not (a == "GPIB0::7::INSTR" and k == "write")]
+    assert set(scan_part) == {"*IDN?"}
+    ident = [c for a, k, c in log if k == "write"]
+    assert ident == ['DISP:TEXT "ID 3"', "SYST:BEEP", "DISP:TEXT:CLE"]
+    for c in ident:
+        head = c.split('"')[0]
+        for w in ("OUTP", "VOLT", "CURR", "PROT", "APPL", "INST", "RST", "POW", "SOUR"):
+            assert w not in head
+
+
+def test_apply_preview_and_confirm(ex):
+    assert ex["applied"] is True
+    t = ex["ask_text"][0]
+    assert "DEMO  →  GPIB0::6::INSTR" in t and "(빈칸)  →  GPIB0::7::INSTR" in t
+    assert ex["after_apply"] == {"psu_e": "GPIB0::6::INSTR", "pk_addr": "GPIB0::7::INSTR"}
+
+
+def test_safety_reads_without_writes(ex):
+    assert ex["safety_writes"] == []
+    sf = ex["safety"]
+    assert all(c.split()[0].endswith("?") for c in sf["reads"])
+    psu = sf["boxes"]["psu"]
+    names = [a for a, _b in psu["prog"]]
+    assert "Vdd 최대 (프로그램 한계)" in names and "외부 PK 안전 한계" in names
+    assert any("N6705C" in a for a, _b in psu["dev"]) and any("E36155A" in a for a, _b in psu["dev"])
+    assert sf["boxes"]["smw"]["dev"] and sf["boxes"]["smw"]["dev"][0][0] == "RF 레벨 상한 (장비)"
+    assert ex["safety_bias_on"]["new_reads"] == [] and "바이어스 켜짐" in ex["safety_bias_on"]["state"]
+    assert ex["connected"]                                             # 데모 전원 연결 → '연결됨' 목록에 들어감

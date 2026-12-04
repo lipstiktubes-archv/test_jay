@@ -30,6 +30,7 @@ SWITCHES = {
     "psu_trend":     (False, "전원 트렌드: 파워서플라이 화면의 Vdd 전류 추이 그래프 · 바이어스 칸의 작은 추이 그래프"),
     "dpd_queue":     (False, "DPD 9 카드 '자동 실험 (큐)' 전체"),
     "claude":        (False, "9 카드 안 'Claude FSW 제어' 와 'Claude 설명' 칸"),
+    "discovery":     (True,  "맨 위 모드 탭 '🔎 장비 검색' (*IDN? 검색 · 역할 제안 · 식별, Site1 진입점에서 붙음)"),
 }
 
 DPD_ONLY = {k: v[0] for k, v in SWITCHES.items()}
