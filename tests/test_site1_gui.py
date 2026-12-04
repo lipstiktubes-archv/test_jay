@@ -66,11 +66,12 @@ def test_all_on_equals_original_plus_new(runs):
         extra = [k for k in wa if k not in wo]
         assert extra and all(any(n in k for n in NEW) for k in extra), [k for k in extra if not any(n in k for n in NEW)][:10]
         for k in o[stage]:
-            if k not in ("widgets", "title", "features_log", "discovery", "safety"):
+            if k not in ("widgets", "title", "features_log", "discovery", "safety", "model_io"):
                 assert o[stage][k] == a[stage][k], "%s.%s" % (stage, k)
     assert o["after_pulse_request"] == a["after_pulse_request"] == {"view": "pulse"}
     assert o["start"]["discovery"] == {"attached": False}
     assert a["start"]["discovery"]["tab_mapped"] is True and a["start"]["safety"]["attached"]
+    assert o["dpd"]["model_io"] is None and a["dpd"]["model_io"]["buttons"] == ["캡처 저장…", "모델 불러오기…", "모델 저장…"]
 
 
 def test_titles(runs):
@@ -125,7 +126,9 @@ def test_model_io_buttons_end_to_end_site1(tmp_path):
     assert "error" not in r, r
     assert r["ok1"] and r["ok2"] and r["saved"] and r["same_model"]
     assert [x["label"] for x in r["rows2"]] == ["DPD OFF", "불러온 모델"]
-    assert not [s for s in r["shown"] if s[0] == "showerror"], r["shown"]
+    # 'openpyxl 이 없습니다' 는 최고 신호 보관함의 측정 엑셀 (원래 기능) - 테스트 파이썬에 openpyxl 이 없어서 (벤치 PC 는 requirements.txt 로 있음)
+    errs = [s for s in r["shown"] if s[0] == "showerror" and "openpyxl" not in s[1]]
+    assert not errs, r["shown"]
 
 
 def test_replay_mode_site1(tmp_path):
@@ -159,8 +162,8 @@ def test_discovery_tab_flow(ex):
     rows = {r["addr"]: r for r in ex["rows"]}
     assert rows["GPIB0::6::INSTR"]["model"] == "E36155A" and rows["192.0.2.12"]["model"] == "FSW-26"
     assert rows["ASRL1::INSTR"]["state"] == "skip"
-    # 식별 버튼: 매뉴얼로 확인한 모델 (E3631A) 만 켜짐
-    assert ex["id_btn"] == {"GPIB0::6::INSTR": "disabled", "GPIB0::5::INSTR": "disabled", "GPIB0::7::INSTR": "normal",
+    # 식별 버튼: 전원 (명령 미확인 후보 포함) 은 켜짐, 응답 없음 · RF 장비는 꺼짐
+    assert ex["id_btn"] == {"GPIB0::6::INSTR": "normal", "GPIB0::5::INSTR": "normal", "GPIB0::7::INSTR": "normal",
                             "ASRL1::INSTR": "disabled", "192.0.2.12": "disabled"}
     # 시리얼은 화면 표에만 (상태 줄 기록에 없음)
     assert not any("MY11111111" in x or "MY22222222" in x for x in ex["status_log"])
@@ -169,10 +172,11 @@ def test_discovery_tab_flow(ex):
 
 def test_identify_sends_no_output_voltage_current_protection(ex):
     log = ex["backend_log"]
-    scan_part = [c for a, k, c in log if k in ("query", "write") and not (a == "GPIB0::7::INSTR" and k == "write")]
+    scan_part = [c for a, k, c in log if k in ("query", "write") and c != "SYST:ERR?" and not (a == "GPIB0::7::INSTR" and k == "write")]
     assert set(scan_part) == {"*IDN?"}
     ident = [c for a, k, c in log if k == "write"]
     assert ident == ['DISP:TEXT "ID 3"', "SYST:BEEP", "DISP:TEXT:CLE"]
+    assert {a for a, k, c in log if c == "SYST:ERR?"} == {"GPIB0::7::INSTR"}      # 명령 미확인 → 오류 읽기 (질의)
     for c in ident:
         head = c.split('"')[0]
         for w in ("OUTP", "VOLT", "CURR", "PROT", "APPL", "INST", "RST", "POW", "SOUR"):

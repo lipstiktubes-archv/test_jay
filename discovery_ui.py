@@ -218,6 +218,8 @@ class DiscoveryView:
         self.rows = []
         self.role_vars = []
         self.id_btns = []
+        self.id_notes = []
+        self.no_ident = set()                           # 명령 미확인 모델 중 SYST:ERR? 로 오류가 난 장비 (주소 열쇠)
         self.busy = False
         self.shown = False
         self.log = []                                   # 화면 상태 기록 (시리얼 없음) - 테스트 · 진단용
@@ -332,10 +334,12 @@ class DiscoveryView:
     def render(self):
         for w in self.grid.winfo_children():
             w.destroy()
-        for c, (_k, t, w) in enumerate(self.COLS + [("role", "적용할 역할", 30), ("id", "", 8)]):
-            ttk.Label(self.grid, text=t, font=("맑은 고딕", 9, "bold")).grid(row=0, column=c, sticky="w", padx=3)
+        heads = self.COLS + [("role", "적용할 역할", 30), ("id", "", 8), ("idnote", "", 22),
+                             ("tail", "시리얼 끝 4자리\n(%s)" % ID.SERIAL_HINT, 14)]
+        for c, (_k, t, w) in enumerate(heads):
+            ttk.Label(self.grid, text=t, font=("맑은 고딕", 9, "bold"), justify="left").grid(row=0, column=c, sticky="w", padx=3)
         roles_now = ID.config_roles(self.site, current_config(self.app))
-        self.role_vars, self.id_btns = [], []
+        self.role_vars, self.id_btns, self.id_notes = [], [], []
         for i, r in enumerate(self.rows, start=1):
             sug = ID.suggest_roles(r.get("model"), self.site) if r["state"] == "ok" else []
             mine = [x for x in sug if ID.ROLE[x]["site"] == self.site]
@@ -356,6 +360,13 @@ class DiscoveryView:
             b = ttk.Button(self.grid, text="식별", width=6, command=lambda i=i - 1: self.identify(i))
             b.grid(row=i, column=len(self.COLS) + 1, padx=3)
             self.id_btns.append(b)
+            note = ttk.Label(self.grid, text="", foreground="#b26a00")
+            note.grid(row=i, column=len(self.COLS) + 2, sticky="w", padx=3)
+            self.id_notes.append(note)
+            # 명령 없이 맞추는 방법: *IDN? 시리얼 끝 4자리를 크게 (화면에만 - 파일 · 로그 · self.log 에 넣지 않음)
+            tail = ID.serial_tail(r.get("serial")) if r["state"] == "ok" else ""
+            ttk.Label(self.grid, text=tail or "-", font=("Consolas", 16, "bold"),
+                      foreground="#0d47a1").grid(row=i, column=len(self.COLS) + 3, sticky="w", padx=3)
         self.render_buttons()
 
     def can_identify(self, row):
@@ -363,14 +374,20 @@ class DiscoveryView:
             return False, "연결됨 - 감시 중이라 식별 안 함"
         if row["state"] != "ok":
             return False, "응답 없음"
+        if ID.addr_key(row["addr"]) in self.no_ident:
+            return False, ID.NOT_SUPPORTED
         ok, _t, why = ID.identify_info(row.get("model"))
         return ok, why
 
     def render_buttons(self):
-        for r, b in zip(self.rows, self.id_btns):
-            ok, _why = self.can_identify(r)
+        notes = getattr(self, "id_notes", [None] * len(self.id_btns))
+        for r, b, n in zip(self.rows, self.id_btns, notes):
+            ok, why = self.can_identify(r)
             try:
                 b.configure(state="normal" if (ok and not self.busy) else "disabled")
+                if n is not None:                        # 버튼 옆: '(명령 미확인)' · '이 모델은 소리/글자 식별 안 됨'
+                    show = why if (why in (ID.UNVERIFIED_MARK, ID.NOT_SUPPORTED)) else ""
+                    n.configure(text=show, foreground="#c62828" if why == ID.NOT_SUPPORTED else "#b26a00")
             except tk.TclError:
                 pass
 
@@ -398,8 +415,15 @@ class DiscoveryView:
             inst = None
             try:
                 inst = be.open_visa(r["addr"], ID.IDN_TIMEOUT_MS) if r["via"] != "LAN 5025" else be.open_lan(r["addr"])
-                ID.send_identify(inst, r["model"], text, hold_s=self.hold_s)
-                self.q.put(("ident_done", "식별 끝: %s (글자 지움)" % r["addr"], "#2e7d32"))
+                res = {}
+                ID.send_identify(inst, r["model"], text, hold_s=self.hold_s, result=res)
+                if res.get("errors"):
+                    self.no_ident.add(ID.addr_key(r["addr"]))
+                    self.q.put(("ident_done", "식별: %s - %s (명령 오류 %s) · 시리얼 끝 4자리로 맞추세요"
+                                % (r["addr"], ID.NOT_SUPPORTED, res["errors"][0]), "#c62828"))
+                else:
+                    self.q.put(("ident_done", "식별 끝: %s (글자 지움)%s" % (
+                        r["addr"], " · 명령 오류 없음 (명령 미확인 모델)" if res.get("checked") else ""), "#2e7d32"))
             except Exception as e:
                 self.q.put(("ident_done", "식별 실패: %s (%s)" % (r["addr"], str(e)[:60]), "#c62828"))
             finally:

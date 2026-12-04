@@ -130,6 +130,28 @@ def ext_program_values(app):
     return out
 
 
+def site2_program_values():
+    """site2 (Site2 진입점에서만 올라옴) 의 Vdd 두 대 한계 · 게이트 배치 → [(이름, 값)]. 없으면 빈 목록. 읽기만"""
+    import sys
+    s2 = sys.modules.get("site2")
+    if s2 is None or not getattr(getattr(sys.modules.get("psu_panel"), "Visa", None), "_site2", False):
+        return []
+    out = []
+    try:
+        vm = list(getattr(s2, "VMAX", []))
+        out.append(("Site2 Vdd 앞 · 뒤 장비 최대 (직렬)", "%s V · %s V" % (vm[0], vm[1]) if len(vm) == 2 else "?"))
+        out.append(("Site2 Vdd 합 상한", "%s V" % getattr(s2, "VSUM", "?")))
+        out.append(("Site2 PK 게이트 출력", {"P6V": "E3631A (2) +6V", "P25V": "E3631A (2) +25V"}.get(
+            getattr(s2, "PK_OUT", ""), str(getattr(s2, "PK_OUT", "")))))
+        g = getattr(s2, "CURRENT_GATE", None)
+        if g is not None:
+            out.append(("Site2 게이트 배치", "DRV = E3631A (1) +6V · CA = N6705C CH%s · PK = E3631A (2) · 드라이버 앰프 = N6705C CH%s"
+                        % (getattr(g, "ca_ch", "?"), getattr(g, "da_ch", "?"))))
+    except Exception as e:
+        out.append(("Site2 값", "읽기 실패 (%s)" % e))
+    return out
+
+
 def smw_program_values(app):
     out = []
     for name, attr in (("SG 최대 허용 (Pulse)", "var_smw_max"), ("SG 최대 (Mod.)", "var_mod_max")):

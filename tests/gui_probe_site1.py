@@ -91,7 +91,7 @@ def da_off_state(app):
     for tid in app.nb.tabs():
         tab = app.nb.nametowidget(tid)
         if any("드라이버 앰프 OFF" in t for t in feature_ui._keep_buttons(tab)):
-            out.update(found=True, tab=app.nb.tab(tid, "text"), tab_state=str(app.nb.tab(tid, "state")))
+            out.update(found=True, tab=str(app.nb.tab(tid, "text")).strip(), tab_state=str(app.nb.tab(tid, "state")))
     return out
 
 

@@ -68,20 +68,29 @@ def _strip(s):
     return {k: v for k, v in s.items() if k not in ("features_log", "model_io")}
 
 
+EXTRAS = ("disc_tab", "discovery_host", "safety_")             # 장비 검색 탭 · 안전 설정 칸 (attach_extras)
+SKIP_KEYS = ("discovery", "safety", "safety_parent", "title")
+
+
 def _same_as_original(o, a, new_ok=False):
-    """a 가 원래 화면 o 와 같은지. new_ok = 2단계 새 버튼 틀 (이름 model_io) 안의 위젯만 더 있어도 됨"""
+    """a 가 원래 화면 o 와 같은지. 장비 검색 탭 · 안전 설정 칸 밑 위젯은 더 있어도 됨.
+    new_ok = 2단계 새 버튼 틀 (이름 model_io) 안의 위젯도 더 있어도 됨"""
+    allowed = EXTRAS + ((".model_io",) if new_ok else ())
+    right = a["start"].get("safety_parent")
     for stage in ("start", "dpd", "psu"):
         so, sa = _strip(o[stage]), _strip(a[stage])
         diff = [k for k in so["widgets"] if so["widgets"][k] != sa["widgets"].get(k)]
+        if stage != "psu" and right:
+            # 숨은 파워서플라이 화면 오른쪽 칸: 안전 설정 칸이 칸 크기를 키워, 원래는 자리가 모자라 안 그려지던 맨 아래 글이
+            # 그려짐 (Site1 테스트와 같은 예외). 파워서플라이 화면을 연 'psu' 단계에서는 모두 같아야 함
+            diff = [k for k in diff if not (k.startswith(right + ".") and so["widgets"][k][0] == "TLabel")]
         assert not diff, "%s: 위젯 상태가 다름 %s" % (stage, diff[:10])
         extra = set(sa["widgets"]) - set(so["widgets"])
-        if new_ok:
-            assert all(".model_io" in k for k in extra), "%s: 새 버튼 말고 더 생긴 위젯 %s" % (stage, sorted(extra)[:10])
-        else:
-            assert not extra, "%s: 더 생긴 위젯 %s" % (stage, sorted(extra)[:10])
+        assert all(any(n in k for n in allowed) for k in extra), \
+            "%s: 새 요소 말고 더 생긴 위젯 %s" % (stage, sorted(k for k in extra if not any(n in k for n in allowed))[:10])
         assert set(so["widgets"]) <= set(sa["widgets"])
         for k in so:
-            if k != "widgets":
+            if k not in ("widgets",) + SKIP_KEYS:
                 assert so[k] == sa[k], "%s.%s" % (stage, k)
     assert o["after_pulse_request"] == a["after_pulse_request"] == {"view": "pulse"}
 
@@ -97,10 +106,73 @@ def test_all_on_equals_original_plus_model_buttons(runs):
 
 
 def test_all_on_model_io_off_equals_original(tmp_path, runs):
-    """model_io=false 면 새 버튼을 안 붙인다 → 모두 true 와 원래 화면이 완전히 같다"""
+    """model_io=false 면 새 버튼을 안 붙인다 → 모두 true 와 원래 화면이 같다 (장비 검색 탭 · 안전 설정 칸만 더 있음)"""
     a = probe(tmp_path, "all_no_mio", "switched", {"preset": "all", "model_io": False})
     _same_as_original(runs["original"], a, new_ok=False)
     assert a["dpd"]["model_io"] is None
+
+
+def test_site2_has_discovery_and_safety(runs):
+    """Site2 진입점에도 장비 검색 탭 · 안전 설정 칸 (파워서플라이 화면 · SMW · FSW 탭)"""
+    o, a, d = runs["original"], runs["all_on"], runs["default"]
+    assert o["start"]["discovery"] is False and o["start"]["safety"] == []
+    for r in (a, d):
+        assert r["start"]["discovery"] is True and r["start"]["safety"] == ["fsw", "psu", "smw"]
+        assert any("disc_tab" in k and v[1] for k, v in r["start"]["widgets"].items())
+        assert any("safety_psu" in k and v[1] for k, v in r["psu"]["widgets"].items())
+        assert "Site2" in r["start"]["title"] and "dpd-" in r["start"]["title"]
+
+
+@pytest.fixture(scope="module")
+def ex2(tmp_path_factory):
+    return probe(tmp_path_factory.mktemp("gui2x"), "ex2", "site2_exercise")["site2_exercise"]
+
+
+def test_site2_discovery_suggests_bench_roles(ex2):
+    """이번 벤치 Site2 구성: E3632A × 2 = Vdd 앞 · 뒤, N6705C = CA 게이트 · 드라이버 앰프, E3631A × 2 = DRV · PK 게이트"""
+    sug = {r["addr"]: r["sug"] for r in ex2["rows"]}
+    assert sug["GPIB0::4::INSTR"][:2] == ["s2_vdd_a", "s2_vdd_b"] and sug["GPIB0::6::INSTR"][:2] == ["s2_vdd_a", "s2_vdd_b"]
+    assert sug["GPIB0::5::INSTR"][0] == "s2_n"
+    assert sug["GPIB0::7::INSTR"][:2] == ["s2_drv", "s2_pk"]
+    assert ex2["role_opts"]["GPIB0::4::INSTR"] == ["s2_vdd_a", "s2_vdd_b"]          # 고를 수 있는 것은 Site2 역할만
+    assert ex2["role_opts"]["GPIB0::7::INSTR"] == ["s2_drv", "s2_pk"]
+
+
+def test_site2_identify_unverified_fallback(ex2):
+    """식별: 명령 미확인 모델도 버튼은 켜고 '(명령 미확인)' 표시. 보낸 뒤 SYST:ERR? 오류 → '이 모델은 소리/글자 식별 안 됨'.
+    시리얼 끝 4자리는 화면 표에만 (상태 기록에 없음). 출력 · 전압 · 전류 · 보호 명령 없음"""
+    assert set(ex2["id_btn"].values()) == {"normal"}
+    assert set(ex2["id_note"].values()) == {"(명령 미확인)"}
+    assert "1111" in ex2["tails"] and "2222" in ex2["tails"] and "3333" in ex2["tails"]
+    assert not any("MY4000" in x or "1111" in x or "MY56" in x for x in ex2["log"])
+    assert ex2["ident_GPIB0::4::INSTR"].startswith("식별 끝") and "명령 오류 없음" in ex2["ident_GPIB0::4::INSTR"]
+    assert "이 모델은 소리/글자 식별 안 됨" in ex2["ident_GPIB0::8::INSTR"]
+    assert ex2["id_btn_after"]["GPIB0::8::INSTR"] == "disabled"
+    assert ex2["id_note_after"]["GPIB0::8::INSTR"] == "이 모델은 소리/글자 식별 안 됨"
+    assert ex2["id_btn_after"]["GPIB0::4::INSTR"] == "normal"
+    sent = [(a, k, c) for a, k, c in ex2["backend_log"]
+            if a in ("GPIB0::4::INSTR", "GPIB0::8::INSTR") and k in ("query", "write") and c != "*IDN?"]
+    s4 = [c for a, k, c in sent if a == "GPIB0::4::INSTR"]
+    assert s4[1].startswith('DISP:TEXT "ID ')
+    assert s4[:1] + s4[2:] == ["SYST:ERR?", "SYST:BEEP", "SYST:ERR?", "DISP:TEXT:CLE", "SYST:ERR?"]
+    for _a, _k, c in ex2["backend_log"]:
+        head = c.split('"')[0]
+        for w in ("OUTP", "VOLT", "CURR", "PROT", "APPL", "INST", "RST", "POW", "SOUR"):
+            assert w not in head, c
+
+
+def test_site2_safety_reads_bundle_without_writes(ex2):
+    """Site2 묶음 (Vdd 두 대 · N6705C · E3631A 두 대) 을 site2 가 연 세션 그대로 읽기만"""
+    assert ex2["parts"][:2] == ["Vdd 앞 장비", "Vdd 뒤 장비"]
+    assert ex2["parts"][2].startswith("게이트 N6705C (CA CH1 · 드라이버 앰프 CH3)")
+    assert ex2["parts"][3:] == ["DRV 게이트", "PK 게이트"]
+    assert ex2["safety_writes"] == []        # 안전 칸 코드에서 부른 쓰기 0 (GateMux 감시 읽기의 INST:SEL 등은 따로 셈)
+    assert ex2["safety_reads"] and all(c.split()[0].endswith("?") for c in ex2["safety_reads"])
+    names = [a for a, _b in ex2["safety_dev"]]
+    for p in ("Vdd 앞 장비", "Vdd 뒤 장비", "게이트 N6705C", "DRV 게이트", "PK 게이트"):
+        assert any(n.startswith(p) for n in names), (p, names)
+    prog = [a for a, _b in ex2["safety_prog"]]
+    assert "Site2 Vdd 앞 · 뒤 장비 최대 (직렬)" in prog and "Site2 게이트 배치" in prog
 
 
 def test_default_hides_bench_and_shows_dpd_bias(runs):
@@ -152,16 +224,43 @@ def test_queue_on_claude_off(tmp_path):
     assert all(all(rows[r]) for r in ("0", "1", "3", "4", "5", "9"))              # 큐 시작 · 안전 · 확장 모델은 보임
 
 
-def test_bias_false_keeps_power_off_controls(tmp_path):
-    """bias=false: 파워서플라이 탭 버튼 · Vdd/Gate 표시 · '파워서플라이 연결' 탭만 숨고 바이어스 칸 (POWER 램프 · OFF) 은 남는다.
+@pytest.mark.parametrize("feat", [{"bias": False}, {"preset": "dpd_only", "bias": False, "psu_trend": False, "dpd": False}])
+def test_bias_false_keeps_power_off_controls(tmp_path, feat):
+    """bias=false: 파워서플라이 탭 버튼 · Vdd/Gate 표시만 숨고 바이어스 칸 (POWER 램프 · OFF) · 긴급 정지 · 안전 설정 칸은 남는다.
+    '파워서플라이 연결' 탭은 안에 OFF · 정지 버튼이 없을 때만 숨는다 (Site2 는 없음 - 드라이버 앰프는 게이트와 같이 자동 OFF).
     파워서플라이 화면으로 가는 코드 경로 (전원 이상 때 show_right('psu')) 는 막지 않는다"""
-    d = probe(tmp_path, "b", "switched", {"bias": False})
+    d = probe(tmp_path, "b", "switched", feat)
     s = d["start"]
     assert s["view_btns"]["psu"] is False
     assert s["chips"]["vdd"] is False and s["chips"]["gate"] is False
-    assert dict(s["equip_tabs"])["파워서플라이 연결 · SCPI"] == "hidden"
+    kept = any(x.startswith("안 숨김: 장비 탭 '파워서플라이 연결") for x in s["features_log"])
+    assert dict(s["equip_tabs"])["파워서플라이 연결 · SCPI"] == ("normal" if kept else "hidden")
     assert s["bias_box"] is True and "■ 바이어스 OFF" in s["bias_buttons"]
+    assert s["estop"] is True
     assert d["psu"]["view"] == "psu"
+    assert any("safety_psu" in k and v[1] for k, v in d["psu"]["widgets"].items())   # 전원 화면이 열리면 안전 설정 칸 보임
+
+
+def test_keep_buttons_helper():
+    """숨기기 전 점검 도우미: OFF · 정지 버튼 글을 찾는다 (tkinter 위젯 없이 가짜로)"""
+    sys.path.insert(0, os.path.dirname(HERE))
+    import feature_ui
+
+    class W:
+        def __init__(self, cls, text="", kids=()):
+            self.cls, self.text, self.kids = cls, text, list(kids)
+
+        def winfo_children(self):
+            return self.kids
+
+        def winfo_class(self):
+            return self.cls
+
+        def cget(self, k):
+            return self.text
+    tab = W("TFrame", kids=[W("TButton", "드라이버 앰프 OFF"), W("TLabel", "OFF"), W("TFrame", kids=[W("Button", "■ 측정 정지")])])
+    assert feature_ui._keep_buttons(tab) == ["드라이버 앰프 OFF", "■ 측정 정지"]
+    assert feature_ui._keep_buttons(W("TFrame", kids=[W("TButton", "주소 적용")])) == []
 
 
 def test_model_io_buttons_end_to_end(tmp_path):
@@ -180,7 +279,7 @@ def test_model_io_buttons_end_to_end(tmp_path):
     assert got < r["rows2"][0]["worst"] - 6.0                          # DPD 효과 그대로
     assert abs(got - r["rows1"][-1]["worst"]) < 1.0, (got, best1)       # 저장한 (마지막) 계수와 같은 ACLR (데모 잡음 범위)
     assert r["run_mode_after"] == "sweep" and r["run_restored"]
-    assert not [s for s in r["shown"] if s[0] == "showerror"], r["shown"]
+    assert not [s for s in r["shown"] if s[0] == "showerror" and "openpyxl" not in s[1]], r["shown"]   # openpyxl 없는 테스트 파이썬: 보관함 엑셀만
 
 
 def test_replay_mode_end_to_end(tmp_path):
@@ -199,7 +298,7 @@ def test_replay_mode_end_to_end(tmp_path):
     assert abs(off2 - off1) < 0.5                                     # 재생 OFF ≈ 데모 OFF (test_replay.py 와 같은 범위)
     assert min(x["worst"] for x in r["rows2"][1:]) < off2 - 6.0
     assert r["sock_calls"] == []
-    assert not [s for s in r["shown"] if s[0] == "showerror"], r["shown"]
+    assert not [s for s in r["shown"] if s[0] == "showerror" and "openpyxl" not in s[1]], r["shown"]   # openpyxl 없는 테스트 파이썬: 보관함 엑셀만
 
 
 def test_title_has_build_version(runs):

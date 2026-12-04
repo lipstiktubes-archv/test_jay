@@ -80,7 +80,7 @@ DPD 전용 기본값에서 자동 실험 큐만 보이게 (Claude 칸은 숨김)
 
 4. 프로그램을 다시 켠다. 상태줄 (아래) 에 `기능 표시: …` 줄이 잠깐 뜨고, 콘솔 (`run_without_build_site2.bat` 로 켰을 때) 에 `[features] …` 줄이 남는다.
 
-모든 스위치를 `true` 로 하면 원래 프로그램 화면에 새 버튼 [모델 저장…] [모델 불러오기…] [캡처 저장…] 만 더해진 화면이다. `{ "preset": "all", "model_io": false }` 면 원래 프로그램과 같은 화면이다 (Linux 가상 화면에서 위젯 · 메뉴 · 탭 상태를 비교해 확인함. 다른 점은 창 제목 끝의 버전 표시뿐).
+모든 스위치를 `true` 로 하면 원래 프로그램 화면에 새 버튼 [모델 저장…] [모델 불러오기…] [캡처 저장…] 만 더해진 화면이다. `{ "preset": "all", "model_io": false }` 면 원래 프로그램 화면에 장비 검색 탭 · 안전 설정 칸만 더해진 화면이다 (Linux 가상 화면에서 위젯 · 메뉴 · 탭 상태를 비교해 확인함. 그 밖에 다른 점은 창 제목 끝의 버전 표시뿐). 장비 검색 탭은 `"discovery": false` 로 뺄 수 있고 안전 설정 칸은 늘 붙는다.
 
 ## 4. 버전 표시
 
@@ -101,12 +101,12 @@ DPD 전용 기본값에서 자동 실험 큐만 보이게 (Claude 칸은 숨김)
 |---|---|
 | `features.py` | 스위치 목록 · 기본값 · 파일 읽기 (tkinter 없음, `tests/test_features.py`) |
 | `feature_ui.py` | 화면에 적용 (탭 · 버튼 · 메뉴 · 카드 숨기기, 새 버튼 붙이기, `tests/test_feature_ui_gui.py`) |
-| `pa_bench_monitor_site2.py` | site2 화면 붙이기 (`attach_ui` · `attach_vdd_ui` · `attach_da_order` · `attach_addr_ui`) 가 끝난 뒤 `feature_ui.apply_bench(self)` 한 줄 |
+| `pa_bench_monitor_site2.py` | site2 화면 붙이기 (`attach_ui` · `attach_vdd_ui` · `attach_da_order` · `attach_addr_ui`) 가 끝난 뒤 `feature_ui.apply_bench(self)` · `feature_ui.attach_extras(self, "Site2")` 두 줄 |
 | `build_info.py`, `dpd_version.txt`, `.gitattributes` | 버전 표시 |
 | `dpd_model_io.py` | DPD 모델 저장 · 불러오기 · 신호 확인 · 적용 측정 (tkinter 없음, `tests/test_model_io.py`) |
 | `dpd_model_ui.py` | [모델 저장…] [모델 불러오기…] 버튼 (feature_ui 가 DPD 화면을 처음 만들 때 붙임) |
 
-`pa_bench_monitor.py` 를 직접 실행하면 (원래 Site1 실행) 스위치가 적용되지 않는다 (모델 · 캡처 버튼도 없다). 스위치 · 버전 표시 · 모델 · 캡처 버튼이 붙는 진입점은 Site1 = `pa_bench_monitor_site1.py` (`run_without_build_site1.bat`, 9절), Site2 = `pa_bench_monitor_site2.py` (`run_without_build_site2.bat`) 이다. 장비 검색 · 안전 설정 칸은 이번에는 Site1 진입점에만 붙였다.
+`pa_bench_monitor.py` 를 직접 실행하면 (원래 Site1 실행) 스위치가 적용되지 않는다 (모델 · 캡처 버튼도 없다). 스위치 · 버전 표시 · 모델 · 캡처 버튼이 붙는 진입점은 Site1 = `pa_bench_monitor_site1.py` (`run_without_build_site1.bat`, 9절), Site2 = `pa_bench_monitor_site2.py` (`run_without_build_site2.bat`) 이다. 장비 검색 · 안전 설정 칸은 두 진입점 모두에 붙는다 (9절).
 
 ## 6. DPD 모델 저장 · 불러오기 (2단계)
 
@@ -184,6 +184,8 @@ python -m pytest -q
 
 - `-m correctness` 올바름 검증만, `-m characterization` 현재 동작 고정만, `-m "not gui"` 화면 없는 것만.
 - GUI 테스트는 tkinter 와 화면이 있어야 돈다 (없으면 건너뜀). tkinter 가 다른 파이썬에 있으면 `DPD_GUI_PYTHON` 환경 변수로 그 파이썬을 알려 준다.
+- 가상 화면은 벤치 모니터만큼 크게: `xvfb-run -a -s "-screen 0 1920x1200x24" python -m pytest tests`. `xvfb-run` 기본 (640x480) 이면 창이 좁아 맨 위 줄 오른쪽 [■ 긴급 정지 (Esc)] · DPD 기록 칸 맨 윗줄이 잘려 '보임' 검사가 실패한다 (원래 프로그램도 같은 창 크기에서 같음).
+- 메모리가 작은 PC (4 GB) 에서는 파일별로 나눠 돌린다 (`test_model_io.py` · `test_replay.py` 는 몇 분 걸림).
 - Site1 진입점 · 장비 검색 · 안전 설정: `tests/test_discovery.py` · `tests/test_safety_levels.py` (화면 없음), `tests/test_site1_gui.py` (+ `tests/gui_probe_site1.py`, 화면 필요).
 
 
@@ -238,15 +240,20 @@ Site1 = 원래 PA Bench Monitor 구성 (Vdd E36155A 1 대 + 게이트 N6705C + �
 - 진입점은 `site2` 를 import 하지 않는다 → `site2.install()` 이 장비 열기를 감싸지 않고, 원래처럼 `ext_psu.attach` 가 붙는다 (GUI 테스트가 확인: `site2` 모듈이 안 올라오고 `app.ext_psu` 가 있음).
 - 붙이는 순서: 원래 `BenchApp.__init__` (+ ext_psu) → `feature_ui.apply_bench` → `discovery_ui.attach` → `safety_ui.attach` → 창 제목에 `· Site1 · <버전>`. 시작 로그 `[version] PA Bench Monitor v2.5.190 · Site1 · …`.
 - `bm.VERSION` · `bm.APP_NAME` 은 바꾸지 않는다 (4절과 같은 이유).
-- 모든 스위치 true = 원래 Site1 화면 + 장비 검색 탭 + 안전 설정 칸 (GUI 테스트로 확인. 원래 위젯은 상태가 같고, 더해진 위젯은 이 둘 밑에만 있음).
+- 모든 스위치 true = 원래 Site1 화면 + 장비 검색 탭 + 안전 설정 칸 + 모델 · 캡처 버튼 (GUI 테스트로 확인. 원래 위젯은 상태가 같고, 더해진 위젯은 이 셋 밑에만 있음).
+- 모델 저장/불러오기 · 캡처 저장 → `replay:` 재생 모드도 Site2 와 같이 돈다 (GUI 테스트 `test_model_io_buttons_end_to_end_site1` · `test_replay_mode_site1`).
+
+**Site2 진입점** (`pa_bench_monitor_site2.py`, 이번 벤치): `feature_ui.apply_bench` 다음 한 줄 `feature_ui.attach_extras(self, "Site2")` 로 같은 장비 검색 탭 · 안전 설정 칸이 붙는다 (역할 제안은 Site2 역할 먼저). 벤치 구성과 코드 가정 비교는 docs/BENCH_SITE2_NOTES.md.
+
+**숨기지 않는 것 (어떤 스위치 조합에서도, 주인 결정)**: 맨 위 바이어스 칸 (POWER 램프 · ■ 바이어스 OFF), [■ 긴급 정지 (Esc)], 전원 이상 경고 (빨간 창 · 파워서플라이 화면으로 가는 경로), 안에 OFF · 정지 버튼이 든 탭 (`feature_ui._nb_hide_unless_off`: Site1 '파워서플라이 연결 · SCPI' 탭의 [드라이버 앰프 OFF] 때문에 `bias=false` 여도 그 탭은 남음, 콘솔 `[features] 안 숨김: …`). 전류 추이 (`psu_trend`) 는 기본 보임이다. GUI 테스트가 Site1 · Site2 에서 `bias=false` 와 여러 조합으로 확인한다.
 
 ## 10. 🔎 장비 검색 탭
 
 맨 위 모드 탭 줄의 '⚡ 파워서플라이' 오른쪽. 장비 화면 자리에 대신 보인다 (내부 화면 상태는 '장비' 그대로라 측정 종류 · 감시 한계 판단이 바뀌지 않음).
 
 1. [🔎 검색]: VISA 목록 (GPIB · USB · TCPIP) 과 'LAN 주소' 칸 (쉼표로, 처음에는 지금 SMW · FSW · RTO IP) 에 **`*IDN?` 만** 보낸다. 시리얼 포트 (ASRL) 는 건너뛴다. SMW · FSW 는 raw socket 5025 라 VISA 목록에 안 나올 수 있어 LAN 칸으로 찾는다.
-2. 표: 주소 · 경로 · 제조사 · 모델 · 시리얼 (화면에만, 파일 · 로그로 내보내지 않음) · 상태 · 제안 역할 (지금 사이트 먼저, 다른 사이트 역할도 표시) · 지금 설정 (지금 설정에 같은 주소가 있으면 그 역할 ✔).
-3. [식별]: 장비 앞판에 `ID n` 글자 + 삐 소리 → 3 초 뒤 글자 지움. 매뉴얼로 명령을 확인한 모델만 켜진다 (지금 E3631A · E3632A). 출력 · 전압 · 전류 · 보호 명령은 보내지 않는다 (보내기 전에 명령마다 허용 모양 검사, 하나라도 아니면 아무것도 안 보냄). 전압을 올리는 시험은 없다 (GaN DUT 는 게이트 0 V 에서 켜짐).
+2. 표: 주소 · 경로 · 제조사 · 모델 · 시리얼 (화면에만, 파일 · 로그로 내보내지 않음) · 상태 · 제안 역할 (지금 사이트 먼저, 다른 사이트 역할도 표시) · 지금 설정 (지금 설정에 같은 주소가 있으면 그 역할 ✔) · 맨 오른쪽 **시리얼 끝 4자리** (큰 글자, '장비 뒷면/앞판 시리얼과 비교' - 명령 없이 장비를 맞추는 방법, 화면에만).
+3. [식별]: 장비 앞판에 `ID n` 글자 + 삐 소리 → 3 초 뒤 글자 지움 (N6705C 는 삐만). 전원 4 종 (E3632A · E3631A · N6705C · E36155A) 은 매뉴얼 원문으로 명령을 확인하지 못해 **'(명령 미확인)'** 후보로 켠다: 보내기 전에 `SYST:ERR?` 로 남은 오류를 비우고, 글자 · 삐 뒤와 지운 뒤에 `SYST:ERR?` 로 오류를 본다. 오류가 나면 버튼 옆과 상태 줄에 '이 모델은 소리/글자 식별 안 됨' 이 뜨고 그 장비 버튼은 꺼진다 (시리얼 끝자리로 맞춤). 원문으로 확인되면 `IDENTIFY` 표의 `verified=True` (그때는 `SYST:ERR?` 없이). SMW · FSW · RTO 는 식별 끔. 출력 · 전압 · 전류 · 보호 명령은 보내지 않는다 (보내기 전에 명령마다 허용 모양 검사 - 글자 · 지움 · 삐 · `*IDN?` · `SYST:ERR?` 만, 하나라도 아니면 아무것도 안 보냄). 전압을 올리는 시험은 없다 (GaN DUT 는 게이트 0 V 에서 켜짐). 연결되어 감시 중인 장비에는 보내지 않는다.
 4. '적용할 역할' 을 고르고 [고른 역할 적용…]: 바뀌는 칸 (이전 → 새 값) 을 보여 주고 확인을 받은 뒤 기존 화면 칸 (Vdd · N6705C 주소, 외부 전원 칸 + [적용], SMW · FSW · RTO IP) 에 넣고 기존 자동 저장으로 `settings.json` 에 저장한다. 장비에는 아무것도 보내지 않는다. 연결은 원래대로 [연결] 을 눌러야 한다. 지금 연결 중인 칸은 바꾸지 않는다 (연결 해제 뒤 다시).
 
 감시 루프와 부딪히지 않게:
@@ -268,6 +275,7 @@ Site1 = 원래 PA Bench Monitor 구성 (Vdd E36155A 1 대 + 게이트 N6705C + �
 - 바이어스 순서 · 바이어스 켜짐 (파워서플라이 칸) · 전원 이상 처리 · 자동 측정 · DPD 측정 중에는 장비 값을 읽지 않고 '프로그램 쪽 값만' 이라고 보인다.
 - 질의 하나가 실패하면 그 장비는 거기서 멈춘다 (같은 장비에 실패를 이어 쌓지 않아 `visa_reconnect` 의 '2 번 실패 → 다시 연결' 을 부르지 않음). SMW · FSW 의 시간 초과는 그 통신 쓰레드가 원래 방식대로 남은 응답을 비우고 다시 맞춘다.
 - `?` 로 끝나지 않는 명령은 표에 있어도 보내지 않는다. 장비 설정은 바꾸지 않는다.
+- Site2 (site2 묶음): Vdd `DualPSU` 안의 E3632A 두 대 ('Vdd 앞 장비' · 'Vdd 뒤 장비': `CURR?` · `VOLT:PROT?`), 게이트 `GateMux` 안의 N6705C (CH1~4) · DRV E3631A · PK E3631A (`APPL?` 세 출력) 를 site2 가 이미 연 세션 그대로 같은 통신 쓰레드에서 읽는다 (`safety_ui.psu_parts`). 프로그램 쪽에 Site2 Vdd 앞 · 뒤 최대 · 합 상한 · PK 게이트 출력 · 게이트 배치 (CA CH · 드라이버 앰프 CH).
 - '(확인 필요)' 로 적은 질의 (E36155A OVP · OCP, E3632A OVP) 는 매뉴얼 원문으로 확인하지 못했다. 장비가 모르는 명령이면 그 줄에 '읽기 실패' 가 보이고 다음 질의는 보내지 않는다 (docs/BENCH_SITE1_NOTES.md).
 
 ## 12. 새 파일
@@ -279,3 +287,4 @@ Site1 = 원래 PA Bench Monitor 구성 (Vdd E36155A 1 대 + 게이트 N6705C + �
 | `discovery_ui.py` | 🔎 장비 검색 탭 화면 |
 | `safety_levels.py` | 모델별 안전 질의표 · 프로그램 값 읽기 (tkinter 없음) |
 | `safety_ui.py` | 🛡 안전 설정 칸 (바깥에서 붙임) |
+| `docs/BENCH_SITE1_NOTES.md` · `docs/BENCH_SITE2_NOTES.md` | 벤치에서 사람이 확인할 항목 (Site2 = 이번 벤치 구성 vs 코드 가정 표) |

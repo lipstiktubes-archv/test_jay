@@ -17,6 +17,7 @@ def _init2(self, *a, **k):
     site2.attach_da_order(self)      # 드라이버 앰프 전원: 바이어스 다 맞춘 뒤 ON · 끌 때 맨 먼저 OFF
     site2.attach_addr_ui(self)       # '파워서플라이 연결 · SCPI' 탭: 주소 칸 직접 입력 + 목록 더블클릭 → 칸 고르기
     feature_ui.apply_bench(self)     # 화면 요소만 숨김 (기능 · 백그라운드 동작 · 바이어스 순서는 그대로). 모두 true = 원래 화면
+    feature_ui.attach_extras(self, site2.SITE)   # 🔎 장비 검색 탭 · 🛡 안전 설정 칸 (Site1 진입점과 같음, 실패해도 시작은 계속)
     # DPD 전용 브랜치 버전은 창 제목에만 덧붙임. bm.VERSION 은 그대로 둔다
     # (.pam 의 added_how · live.json 의 app · 설정 내보내기 version 에 저장되므로 바꾸면 파일 내용이 달라짐)
     try:                             # 버전 표시가 실패해도 프로그램 시작은 막지 않음

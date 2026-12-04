@@ -211,6 +211,18 @@ def apply_bench(app, info=None):
     return f
 
 
+def attach_extras(app, site):
+    """장비 검색 탭 (discovery_ui) · 안전 설정 칸 (safety_ui) 붙이기 - apply_bench 다음에 부름 (Site2 진입점).
+    하나가 실패해도 프로그램 시작은 막지 않음"""
+    import discovery_ui
+    import safety_ui
+    for name, fn in (("장비 검색", lambda: discovery_ui.attach(app, site)), ("안전 설정", lambda: safety_ui.attach(app))):
+        try:
+            fn()
+        except Exception as e:
+            _log(app, "붙이지 못함: %s (%s: %s)" % (name, type(e).__name__, e))
+
+
 # ------------------------------------------------------------------ DPD 탭 (pa_dpd_tester.App)
 def _hook_dpd(app, f):
     """app.ensure_dpd 를 감싸 DPD 화면이 처음 만들어질 때: model_io 버튼 붙이기 · 9 카드 / Claude 칸 숨기기

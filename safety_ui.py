@@ -6,7 +6,8 @@
   - SMW · FSW: Bench 의 장비 통신 스레드 (smw_w / fsw_w.tasks 의 'call') 로 그 세션으로 읽음
   - 바이어스 순서 · 바이어스 켜짐 · 전원 이상 처리 · 자동 측정 · DPD 측정 중에는 장비 값을 읽지 않고 프로그램 쪽 값만 보임
     (질의가 늦거나 실패하면 그만큼 전류 감시 읽기가 밀리므로)
-  - Site2 (site2.install 로 장비가 묶인 경우) 는 장비 값을 읽지 않음 (프로그램 쪽 값만)
+  - Site2 (site2.install 로 장비가 묶인 경우): 묶음 안의 각 장비 (E3632A 두 대 · N6705C · E3631A 두 대) 를
+    site2 가 연 세션 그대로, 같은 psu_panel 통신 스레드에서 차례로 읽음 (psu_parts)
 프로그램 쪽 값은 1 초마다 코드의 값 (화면 칸) 을 읽어 보여 주기만 한다.
 """
 import queue
@@ -16,14 +17,28 @@ from tkinter import ttk
 import safety_levels as SL
 
 
+def psu_parts(P):
+    """파워서플라이 화면이 연 장비 → [(이름, 실제 장비 세션)].
+    Site2 (site2.install): Vdd = DualPSU (E3632A 두 대, .d[0] 앞 · .d[1] 뒤), 게이트 = GateMux (.n N6705C · .drv · .pk E3631A)
+    → 묶음 안의 각 장비 세션 (site2 가 이미 연 것) 을 그대로 씀. 새 세션은 열지 않음"""
+    out = []
+    e, n = P.inst.get("e"), P.inst.get("n")
+    if e is not None:
+        if type(e).__name__ == "DualPSU" and len(getattr(e, "d", [])) == 2:
+            out += [("Vdd 앞 장비", e.d[0]), ("Vdd 뒤 장비", e.d[1])]
+        else:
+            out.append(("Vdd", e))
+    if n is not None:
+        if type(n).__name__ == "GateMux":
+            out += [("게이트 N6705C (CA CH%s · 드라이버 앰프 CH%s)" % (getattr(n, "ca_ch", "?"), getattr(n, "da_ch", "?")), n.n),
+                    ("DRV 게이트", n.drv), ("PK 게이트", n.pk)]
+        else:
+            out.append(("게이트", n))
+    return out
+
+
 def device_block_reason(app, kind="psu"):
     P = getattr(app, "psu_panel", None)
-    try:
-        import psu_panel as PM
-        if getattr(PM.Visa, "_site2", False):
-            return "Site2 장비 묶음 - 장비 값은 안 읽음"
-    except Exception:
-        pass
     if P is not None:
         if getattr(P, "seq_running", False):
             return "바이어스 순서 진행 중"
@@ -121,7 +136,8 @@ class Safety:
             pass
         try:
             if "psu" in self.boxes:
-                self.boxes["psu"].set_prog(SL.psu_program_values(app.psu_panel) + SL.ext_program_values(app))
+                self.boxes["psu"].set_prog(SL.psu_program_values(app.psu_panel) + SL.ext_program_values(app)
+                                           + SL.site2_program_values())
             if "smw" in self.boxes:
                 self.boxes["smw"].set_prog(SL.smw_program_values(app))
             if "fsw" in self.boxes:
@@ -194,10 +210,7 @@ class Safety:
                 self.q.put(("psu", [], "장비 값 안 읽음: %s" % device_block_reason(app, "psu")))
                 return
             rows = []
-            for k, name in (("e", "Vdd"), ("n", "게이트")):
-                inst = P.inst.get(k)
-                if inst is None:
-                    continue
+            for name, inst in psu_parts(P):
                 try:
                     idn = self._query(inst, "*IDN?")
                 except Exception as e:

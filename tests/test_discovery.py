@@ -166,28 +166,54 @@ def test_identify_table_all_commands_safe():
         assert t["source"]
 
 
-def test_identify_only_verified_models():
-    assert ID.identify_info("E3631A")[0] and ID.identify_info("E3632A")[0]
-    for m in ("E36155A", "N6705C", "SMW200A", "FSW-26", "RTO2044", "34401A", ""):
+def test_identify_power_supplies_on_as_unverified():
+    """2차: 원문 확인 못 한 전원 4 종은 '(명령 미확인)' 후보로 켬. RF 장비 · 모르는 모델은 끔"""
+    for m in ("E3632A", "E3631A", "N6705C", "E36155A"):
+        ok, t, why = ID.identify_info(m)
+        assert ok and why == ID.UNVERIFIED_MARK and not t["verified"] and ID.is_unverified(m)
+    for m in ("SMW200A", "FSW-26", "RTO2044", "34401A", ""):
         ok, _t, why = ID.identify_info(m)
         assert not ok and why
         with pytest.raises(ValueError):
             ID.identify_commands(m)
 
 
-@pytest.mark.parametrize("model", ["E3631A", "E3632A"])
+def test_identify_verified_flag_has_no_check(monkeypatch):
+    """확인된 모델 (verified=True) 이면 SYST:ERR? 없이 글자 · 삐 · 지움만"""
+    monkeypatch.setitem(ID.IDENTIFY, "E3631A", dict(ID.IDENTIFY["E3631A"], verified=True))
+    log = []
+    res = {}
+    sent = ID.send_identify(FakeInst("a", log, "x"), "E3631A", "ID 1", sleep=lambda s: None, result=res)
+    assert sent == ['DISP:TEXT "ID 1"', "SYST:BEEP", "DISP:TEXT:CLE"] and res == {"errors": [], "checked": False}
+
+
+@pytest.mark.parametrize("r,none", [('+0,"No error"', True), ("0", True), ('-113,"Undefined header"', False),
+                                    ('+101,"x"', False), ("", False)])
+def test_err_is_none(r, none):
+    assert ID.err_is_none(r) is none
+
+
+def test_serial_tail():
+    assert ID.serial_tail("MY40001234") == "1234" and ID.serial_tail("1331.5003K26/202020") == "2020"
+    assert ID.serial_tail("0") == "" and ID.serial_tail("") == "" and ID.serial_tail(None) == ""
+
+
+@pytest.mark.parametrize("model", ["E3631A", "E3632A", "E36155A"])
 def test_send_identify_records_only_display_and_beep(model):
     log = []
     inst = FakeInst("GPIB0::7::INSTR", log, "x")
     waits = []
-    sent = ID.send_identify(inst, model, 'id 1";OUTP ON', hold_s=2.5, sleep=waits.append)
+    res = {}
+    sent = ID.send_identify(inst, model, 'id 1";OUTP ON', hold_s=2.5, sleep=waits.append, result=res)
     cmds = [c for _a, kind, c in log if kind == "write"]
     txt = ID.safe_text('id 1";OUTP ON')
     assert '"' not in txt and ";" not in txt and len(txt) <= 11            # 화면 글자의 따옴표 · ; 는 지워짐
-    assert cmds == sent == ['DISP:TEXT "%s"' % txt, "SYST:BEEP", "DISP:TEXT:CLE"]
+    assert cmds == ['DISP:TEXT "%s"' % txt, "SYST:BEEP", "DISP:TEXT:CLE"]
+    assert sent == ["SYST:ERR?", 'DISP:TEXT "%s"' % txt, "SYST:BEEP", "SYST:ERR?", "DISP:TEXT:CLE", "SYST:ERR?"]
+    assert res == {"errors": [], "checked": True}
     assert waits == [2.5]
-    assert not any(kind == "query" for _a, kind, _c in log)
-    for c in cmds:
+    assert {c for _a, kind, c in log if kind == "query"} == {"SYST:ERR?"}  # 질의는 오류 읽기뿐
+    for c in cmds + ["SYST:ERR?"]:
         assert ID.is_identify_safe(c)
         body = c.split('"')[0]
         for w in ("OUTP", "VOLT", "CURR", "PROT", "APPL", "INST", "RST", "POW"):
@@ -214,11 +240,45 @@ def test_send_identify_refuses_bad_table(monkeypatch):
     assert log == []                                   # 하나라도 아니면 아무것도 안 보냄
 
 
-def test_send_identify_unverified_sends_nothing():
+def test_send_identify_unknown_model_sends_nothing():
     log = []
-    with pytest.raises(ValueError):
-        ID.send_identify(FakeInst("a", log, "x"), "N6705C", "ID 1", sleep=lambda s: None)
+    for m in ("SMW200A", "34401A"):
+        with pytest.raises(ValueError):
+            ID.send_identify(FakeInst("a", log, "x"), m, "ID 1", sleep=lambda s: None)
     assert log == []
+
+
+def test_send_identify_n6705c_beep_only():
+    log = []
+    res = {}
+    ID.send_identify(FakeInst("a", log, "x"), "N6705C", "ID 1", sleep=lambda s: None, result=res)
+    assert [c for _a, k, c in log if k == "write"] == ["SYST:BEEP"] and res["checked"]
+
+
+class ErrInst(FakeInst):
+    """식별 명령을 모르는 장비: 쓰기 뒤 SYST:ERR? 가 오류 하나, 그다음 '오류 없음'"""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.errs = ['-100,"Old error"']                       # 식별 전에 남아 있던 오류 (버려야 함)
+
+    def write(self, cmd):
+        super().write(cmd)
+        if cmd.startswith("DISP"):
+            self.errs.append('-113,"Undefined header"')
+
+    def query(self, cmd):
+        self.log.append((self.addr, "query", cmd))
+        return self.errs.pop(0) if self.errs else '+0,"No error"'
+
+
+def test_send_identify_unverified_reports_error():
+    log = []
+    res = {}
+    ID.send_identify(ErrInst("a", log, "x"), "E3632A", "ID 1", sleep=lambda s: None, result=res)
+    assert res["checked"] and res["errors"] == ['-113,"Undefined header"', '-113,"Undefined header"']
+    assert '-100,"Old error"' not in res["errors"]
+    assert [c for _a, k, c in log if k == "write"][-1] == "DISP:TEXT:CLE"
 
 
 # ------------------------------------------------------------------ 적용 미리보기

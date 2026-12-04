@@ -258,28 +258,32 @@ def row_log_text(row):
 
 
 # ------------------------------------------------------------------ 식별 (글자 · 삐 소리) - 전압 · 출력 명령 없음
-#   verified=True 만 [식별] 버튼이 켜짐. 명령은 장비 매뉴얼의 표시 · 시스템 명령 (출력 · 전원 상태를 바꾸지 않음)
+#   verified=True  = 매뉴얼 원문으로 명령을 확인함 → [식별] 버튼
+#   verified=False + candidate=True = 원문 확인 못 한 후보 명령 → [식별] 버튼은 켜되 '(명령 미확인)' 표시,
+#       보낸 뒤 SYST:ERR? 로 오류를 보고 오류면 '이 모델은 소리/글자 식별 안 됨' (주인 결정 · 2차 지시)
+#   candidate 도 아니면 버튼 끔. 어느 경우든 보내기 전에 허용 모양 검사 (출력 · 전압 · 전류 · 보호 금지)
+#   2026-12-04: 이 환경에서는 Keysight 매뉴얼 원문 (PDF) 을 받아 읽지 못함 → 전원 4 종 모두 '명령 미확인' 후보
 IDENTIFY = {
-    "E3631A": dict(
-        verified=True, max_len=11,
-        show=['DISP:TEXT "{text}"', "SYST:BEEP"], clear=["DISP:TEXT:CLE"],
-        source="Keysight (Agilent) E3631A User's Guide, 4장 Remote Interface Reference - "
-               "Display Control Commands (DISPlay:TEXT <quoted string> · DISPlay:TEXT:CLEar) · "
-               "System-Related Commands (SYSTem:BEEPer)"),
     "E3632A": dict(
-        verified=True, max_len=11,
+        verified=False, candidate=True, max_len=11,
         show=['DISP:TEXT "{text}"', "SYST:BEEP"], clear=["DISP:TEXT:CLE"],
-        source="Keysight (Agilent) E3632A User's Guide, 4장 Remote Interface Reference - "
-               "Display Control Commands · System-Related Commands (E3631A 와 같은 명령)"),
-    # 아래는 후보만 적어 둠 - 이 환경에서 매뉴얼 원문으로 확인하지 못해 버튼을 끔 (docs/BENCH_SITE1_NOTES.md 확인 항목)
-    "E36155A": dict(
-        verified=False, max_len=11,
+        source="후보: Keysight E3632A User's Guide (9018-01309) 4장 Display Control · System-Related Commands "
+               "- 원문 못 읽음 (Keysight 링크가 목록 화면만 줌)"),
+    "E3631A": dict(
+        verified=False, candidate=True, max_len=11,
         show=['DISP:TEXT "{text}"', "SYST:BEEP"], clear=["DISP:TEXT:CLE"],
-        source="후보: Keysight E36150 Series Programming Guide, DISPlay · SYSTem 하위 명령 (확인 전 - 꺼둠)"),
+        source="후보: Keysight E3631A User's Guide (9018-01308) 4장 Display Control · System-Related Commands "
+               "- 원문 못 읽음 (Keysight 링크가 목록 화면만 줌)"),
     "N6705C": dict(
-        verified=False, max_len=11,
+        verified=False, candidate=True, max_len=11,
         show=["SYST:BEEP"], clear=[],
-        source="후보: Keysight N6705 Programmer's Reference (9018-03616), SYSTem 하위 명령 (확인 전 - 꺼둠)"),
+        source="후보: Keysight N6705 Programmer's Reference (9018-03616) SYSTem 하위 명령 - 원문 못 읽음. "
+               "앞판 글자 명령은 넣지 않음 (삐 소리만)"),
+    "E36155A": dict(
+        verified=False, candidate=True, max_len=11,
+        show=['DISP:TEXT "{text}"', "SYST:BEEP"], clear=["DISP:TEXT:CLE"],
+        source="후보: Keysight E36150 Series Programming Guide (9922-02325) DISPlay:TEXT · SYSTem:BEEPer "
+               "- 검색 결과 목차에 이름만 보임, 본문 원문 못 읽음"),
     "SMW200A": dict(verified=False, show=[], clear=[],
                     source="R&S SMW200A 는 LAN - 앞판 Setup > Network 의 IP 로 확인 (식별 명령 확인 전 - 꺼둠)"),
     "FSW": dict(verified=False, show=[], clear=[],
@@ -294,7 +298,12 @@ _SAFE = [
     re.compile(r"^DISP(LAY)?(:WIND(OW)?)?:TEXT:CLE(AR)?$"),
     re.compile(r"^SYST(EM)?:BEEP(ER)?(:IMM(EDIATE)?)?$"),
     re.compile(r"^\*IDN\?$"),
+    re.compile(r"^SYST(EM)?:ERR(OR)?(:NEXT)?\?$"),                   # 오류 읽기 (명령 미확인 모델 확인용)
 ]
+ERR_QUERY = "SYST:ERR?"
+UNVERIFIED_MARK = "(명령 미확인)"
+NOT_SUPPORTED = "이 모델은 소리/글자 식별 안 됨"
+SERIAL_HINT = "장비 뒷면/앞판 시리얼과 비교"
 # 이 낱말이 들어가면 무조건 거절 (출력 · 전압 · 전류 · 보호 · 초기화 · 저장 · 트리거)
 FORBIDDEN = ("OUTP", "VOLT", "CURR", "POW", "SOUR", "APPL", "PROT", "INST", "OVP", "OCP", "RST", "RCL", "SAV",
              "TRG", "TRIG", "INIT", "CAL", "MEM", "LEV", "AMPL", "FREQ", "RF", "STAT")
@@ -309,14 +318,38 @@ def is_identify_safe(cmd):
 
 
 def identify_info(model):
-    """모델 → (켤 수 있나, 명령표 dict 또는 None, 이유)"""
+    """모델 → (켤 수 있나, 명령표 dict 또는 None, 이유). 명령 미확인 후보는 켜되 이유에 '(명령 미확인)'"""
     k = model_key(model)
     t = IDENTIFY.get(k)
     if t is None:
         return False, None, "명령표에 없는 모델 - 식별 끔"
-    if not t["verified"] or not t["show"]:
-        return False, t, "매뉴얼 확인 전 - 식별 끔"
-    return True, t, ""
+    if not t["show"]:
+        return False, t, "식별 명령 없음 - 식별 끔"
+    if t["verified"]:
+        return True, t, ""
+    if t.get("candidate"):
+        return True, t, UNVERIFIED_MARK
+    return False, t, "매뉴얼 확인 전 - 식별 끔"
+
+
+def is_unverified(model):
+    t = IDENTIFY.get(model_key(model))
+    return bool(t and not t["verified"])
+
+
+def err_is_none(resp):
+    """SYST:ERR? 응답이 '오류 없음' (+0,"No error") 인지"""
+    s = str(resp or "").strip()
+    m = re.match(r'^([+-]?\d+)', s)
+    return bool(m) and int(m.group(1)) == 0
+
+
+def serial_tail(serial, n=4):
+    """시리얼 끝 n 자리 (화면에만 - 파일 · 로그로 내보내지 않음). 없거나 '0' 이면 ''"""
+    s = re.sub(r"[^0-9A-Za-z]", "", str(serial or ""))
+    if not s or set(s) == {"0"}:
+        return ""
+    return s[-n:]
 
 
 def safe_text(text, max_len=11):
@@ -334,24 +367,50 @@ def identify_commands(model, text="FOUND"):
     return show, list(t["clear"])
 
 
-def send_identify(inst, model, text="FOUND", hold_s=3.0, sleep=time.sleep):
+def _read_errors(inst, sent, limit=10):
+    """SYST:ERR? 를 '오류 없음' 이 나올 때까지 (최대 limit 번) → 오류 응답 목록"""
+    errs = []
+    for _ in range(limit):
+        sent.append(ERR_QUERY)
+        r = str(inst.query(ERR_QUERY)).strip()
+        if err_is_none(r):
+            break
+        errs.append(r[:60])
+    return errs
+
+
+def send_identify(inst, model, text="FOUND", hold_s=3.0, sleep=time.sleep, result=None):
     """식별: 글자 · 삐 → hold_s 초 기다림 → 글자 지움. 보내기 전에 모든 명령을 검사 (하나라도 아니면 아무것도 안 보냄)
-    → 보낸 명령 목록"""
+    명령 미확인 모델: 보내기 전에 남은 오류를 비우고 (SYST:ERR? 만), 보낸 뒤 SYST:ERR? 로 오류 확인 → result['errors']
+    → 보낸 명령 목록 (질의 포함)"""
     show, clear = identify_commands(model, text)
-    bad = [c for c in show + clear if not is_identify_safe(c)]
+    check = is_unverified(model)
+    cmds = show + clear + ([ERR_QUERY] if check else [])
+    bad = [c for c in cmds if not is_identify_safe(c)]
     if bad:
         raise ValueError("허용하지 않는 명령: %s" % ", ".join(bad))
+    res = result if result is not None else {}
+    res.update(errors=[], checked=check)
     sent = []
+    if check:
+        _read_errors(inst, sent)                         # 이전 오류는 버림 (이 식별과 상관없음)
     try:
         for c in show:
             inst.write(c)
             sent.append(c)
+        if check:
+            res["errors"] += _read_errors(inst, sent)
         sleep(hold_s)
     finally:
         for c in clear:
             try:
                 inst.write(c)
                 sent.append(c)
+            except Exception:
+                pass
+        if check and clear:
+            try:
+                res["errors"] += _read_errors(inst, sent)
             except Exception:
                 pass
     return sent

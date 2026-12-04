@@ -2,8 +2,10 @@
 """GUI 확인용 도우미 (테스트가 새 프로세스로 실행함) - Site2 창을 데모 설정으로 띄워 화면 상태를 JSON 으로 냄
 
   python tests/gui_probe.py <APPDATA 폴더> <모드> <출력 json>
-  모드: original = 기능 표시 스위치를 끈 원래 프로그램 (feature_ui.apply_bench 를 부르지 않음)
-        switched = features.json (있으면 그것, 없으면 DPD 전용 기본값) 적용
+  모드: original = 기능 표시 스위치를 끈 원래 프로그램 (feature_ui.apply_bench · attach_extras 를 부르지 않음)
+        switched = features.json (있으면 그것, 없으면 DPD 전용 기본값) 적용 + 장비 검색 탭 · 안전 설정 칸
+        model_io_run · replay_run = switched + 모델 저장/불러오기 · 캡처 → 재생
+        site2_exercise = switched + 장비 검색 (가짜 Site2 장비 · 식별) · 데모 전원 묶음 연결 뒤 안전 설정 읽기
 
 장비에는 연결하지 않는다: 시작할 때 연결하는 코드가 없고 (연결은 버튼으로만), 설정 파일의 주소도 모두 demo 로 둔다.
 창은 띄우고 DPD 화면을 연 뒤 닫는다. 아무 버튼도 누르지 않는다.
@@ -195,6 +197,126 @@ def replay_run(app, root, out_dir):
                 mark_after=bool(dpd.replay_mark.winfo_ismapped()), idn=idn, sock_calls=sock_calls, shown=shown)
 
 
+SITE2_IDN = {                                              # 이번 벤치 Site2 구성 (가짜 장비 - 실제 연결 없음)
+    "GPIB0::4::INSTR": "Agilent Technologies,E3632A,MY40001111,1.1-5.0-1.0",
+    "GPIB0::6::INSTR": "Agilent Technologies,E3632A,MY40002222,1.1-5.0-1.0",
+    "GPIB0::5::INSTR": "Keysight Technologies,N6705C,MY56003333,D.03.06",
+    "GPIB0::7::INSTR": "HEWLETT-PACKARD,E3631A,0,2.1-5.0-1.0",
+    "GPIB0::8::INSTR": "HEWLETT-PACKARD,E3631A,0,2.1-5.0-1.0",
+}
+SITE2_ERR = {"GPIB0::8::INSTR": '-113,"Undefined header"'}   # 이 장비는 식별 명령을 모른다고 가정 (명령 미확인 대안 확인)
+
+
+class Site2FakeInst:
+    def __init__(self, addr, log):
+        self.addr, self.log, self.pending = addr, log, False
+
+    def query(self, cmd):
+        self.log.append([self.addr, "query", cmd])
+        if cmd == "*IDN?":
+            return SITE2_IDN[self.addr]
+        if cmd.startswith("SYST:ERR"):
+            if self.pending:
+                self.pending = False
+                return SITE2_ERR[self.addr]
+            return '+0,"No error"'
+        return "0"
+
+    def write(self, cmd):
+        self.log.append([self.addr, "write", cmd])
+        if self.addr in SITE2_ERR and cmd.startswith("DISP"):
+            self.pending = True
+
+    def close(self):
+        self.log.append([self.addr, "close", ""])
+
+
+class Site2FakeBackend:
+    def __init__(self):
+        self.log = []
+
+    def list_resources(self):
+        return list(SITE2_IDN)
+
+    def open_visa(self, res, timeout_ms):
+        return Site2FakeInst(res, self.log)
+
+    def open_lan(self, host):
+        raise OSError("LAN 없음 (테스트)")
+
+
+def _wait(root, cond, sec=10.0):
+    t = time.time()
+    while time.time() - t < sec:
+        root.update()
+        if cond():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def site2_exercise(app, root):
+    """모드 site2_exercise: Site2 진입점에서 장비 검색 (가짜 Site2 장비) · 식별 (명령 미확인 대안) · 데모 전원 연결 뒤 안전 설정 읽기"""
+    out = {}
+    P = app.psu_panel
+    D = app.discovery
+    app.set_view("discovery")
+    pump(root, 0.5)
+    D.backend = Site2FakeBackend()
+    D.var_lan.set("")
+    D.start_scan()
+    _wait(root, lambda: not D.busy and D.rows)
+    out["rows"] = [dict(addr=r["addr"], model=r["model"], sug=__import__("instrument_discovery").suggest_roles(r["model"], "Site2"))
+                   for r in D.rows]
+    out["role_opts"] = {r["addr"]: sorted(m.values()) for r, (_v, m) in zip(D.rows, D.role_vars)}
+    out["id_btn"] = {r["addr"]: str(b.cget("state")) for r, b in zip(D.rows, D.id_btns)}
+    out["id_note"] = {r["addr"]: str(n.cget("text")) for r, n in zip(D.rows, D.id_notes)}
+    out["tails"] = sorted(str(w.cget("text")) for w in D.grid.grid_slaves(column=len(D.COLS) + 3) if int(w.grid_info()["row"]) > 0)
+    out["log"] = list(D.log)
+    D.hold_s = 0.1
+    addrs = [r["addr"] for r in D.rows]
+    for a in ("GPIB0::4::INSTR", "GPIB0::8::INSTR"):
+        D.identify(addrs.index(a))
+        _wait(root, lambda: not D.busy)
+        pump(root, 0.3)
+        out["ident_" + a] = D.log[-1]
+    out["id_btn_after"] = {r["addr"]: str(b.cget("state")) for r, b in zip(D.rows, D.id_btns)}
+    out["id_note_after"] = {r["addr"]: str(n.cget("text")) for r, n in zip(D.rows, D.id_notes)}
+    out["backend_log"] = D.backend.log
+    # 데모 전원 (Site2 묶음) 연결 → 안전 설정 읽기 (쓰기 명령이 없어야)
+    app.set_view("psu")
+    pump(root, 0.3)
+    P.var_e.set("DEMO + DEMO")
+    P.var_n.set("N6705C=DEMO, DRV=DEMO, PK=DEMO")
+    P.connect("e")
+    P.connect("n")
+    _wait(root, lambda: P.inst["e"] is not None and P.inst["n"] is not None)
+    import safety_ui
+    parts = safety_ui.psu_parts(P)
+    out["parts"] = [nm for nm, _i in parts]
+    import traceback
+    writes, writes_all = [], []
+
+    def from_safety():                                      # 안전 칸 코드 (safety_ui · safety_levels) 에서 부른 쓰기인지
+        return any(("safety_ui" in f.filename or "safety_levels" in f.filename) for f in traceback.extract_stack())
+
+    for nm, inst in parts:                                  # 감시 읽기 (GateMux 의 INST:SEL 등) 쓰기는 따로 셈
+        ow = inst.write
+        inst.write = (lambda c, ow=ow, nm=nm: ((writes if from_safety() else writes_all).append([nm, c]), ow(c))[1])
+    s = app.safety
+    s.reads.clear()
+    s.read("psu", force=True)
+    _wait(root, lambda: s.boxes["psu"].dev_rows, 8)
+    pump(root, 1.2)
+    out["safety_writes"] = writes
+    out["monitor_writes"] = len(writes_all)
+    out["safety_reads"] = list(s.reads)
+    out["safety_dev"] = s.boxes["psu"].dev_rows
+    out["safety_prog"] = s.boxes["psu"].prog_rows
+    out["safety_state"] = s.boxes["psu"].lbl_state.cget("text")
+    return out
+
+
 def main():
     appdata, mode, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
     os.environ["APPDATA"] = appdata
@@ -204,6 +326,7 @@ def main():
     import feature_ui
     if mode == "original":
         feature_ui.apply_bench = lambda app, info=None: None
+        feature_ui.attach_extras = lambda app, site: None
     import pa_bench_monitor_site2  # noqa: F401  (site2.install · BenchApp.__init__ 감싸기)
     import pa_bench_monitor as bm
     root = tk.Tk()
@@ -217,6 +340,12 @@ def main():
         res["model_io_run"] = model_io_run(app, root, os.path.dirname(out_path))
     if mode == "replay_run":
         res["replay_run"] = replay_run(app, root, os.path.dirname(out_path))
+    if mode == "site2_exercise":
+        res["site2_exercise"] = site2_exercise(app, root)
+    res["start"]["discovery"] = bool(getattr(app, "discovery", None))
+    res["start"]["safety"] = sorted(getattr(getattr(app, "safety", None), "boxes", {}) or {})
+    if getattr(app, "safety", None) is not None:
+        res["start"]["safety_parent"] = str(app.safety.boxes["psu"].frame.master)
     app.set_view("psu")
     pump(root, 1.0)
     res["psu"] = snapshot(app)
