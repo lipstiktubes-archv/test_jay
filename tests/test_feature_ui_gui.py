@@ -61,6 +61,9 @@ def runs(tmp_path_factory):
                 default=probe(t, "default", "switched"))
 
 
+BUTTONS = ["캡처 저장…", "모델 불러오기…", "모델 저장…"]          # model_io 틀 (오른쪽부터) · 재생 모드 표시는 재생 때만
+
+
 def _strip(s):
     return {k: v for k, v in s.items() if k not in ("features_log", "model_io")}
 
@@ -88,7 +91,7 @@ def test_all_on_equals_original_plus_model_buttons(runs):
     o, a = runs["original"], runs["all_on"]
     _same_as_original(o, a, new_ok=True)
     mi = a["dpd"]["model_io"]
-    assert mi["mapped"] and mi["buttons"] == ["모델 불러오기…", "모델 저장…"]
+    assert mi["mapped"] and mi["buttons"] == BUTTONS
     assert "계수 CSV…" in mi["row_buttons"]                        # 기록 칸 맨 윗줄 (계수 CSV… 와 같은 줄)
     assert o["dpd"]["model_io"] is None
 
@@ -126,7 +129,7 @@ def test_default_hides_bench_and_shows_dpd_bias(runs):
     dp = d["dpd"]
     assert dp["dpd_cards"]["9"] is False
     assert all(v for k, v in dp["dpd_cards"].items() if k != "9")      # 다른 DPD 카드는 그대로
-    assert dp["model_io"]["mapped"] and dp["model_io"]["buttons"] == ["모델 불러오기…", "모델 저장…"]   # 기본 = 보임
+    assert dp["model_io"]["mapped"] and dp["model_io"]["buttons"] == BUTTONS   # 기본 = 보임
     assert d["psu"]["view"] == "psu"
     assert d["after_pulse_request"] == {"view": "dpd"}                 # 숨긴 화면으로 가라는 요청 → DPD
     assert not any("숨기지 못함" in x for x in s["features_log"] + dp["features_log"])
@@ -174,6 +177,25 @@ def test_model_io_buttons_end_to_end(tmp_path):
     assert got < r["rows2"][0]["worst"] - 6.0                          # DPD 효과 그대로
     assert abs(got - r["rows1"][-1]["worst"]) < 1.0, (got, best1)       # 저장한 (마지막) 계수와 같은 ACLR (데모 잡음 범위)
     assert r["run_mode_after"] == "sweep" and r["run_restored"]
+    assert not [s for s in r["shown"] if s[0] == "showerror"], r["shown"]
+
+
+def test_replay_mode_end_to_end(tmp_path):
+    """데모로 DPD → [캡처 저장…] → Bench 장비 주소 replay:<캡처> → 창 제목 · 빨간 표시 '재생 모드' → DPD 새 학습이 재생 장비로 돎
+    → 주소를 demo 로 되돌리면 표시가 꺼짐. 그동안 소켓 연결 시도 0 번"""
+    d = probe(tmp_path, "rp", "replay_run")
+    r = d["replay_run"]
+    assert "error" not in r, r
+    assert r["ok1"] and r["ok2"] and r["saved"]
+    assert "재생 모드" in r["title_replay"] and "재생 모드" not in r["title0"] and "재생 모드" not in r["title_after"]
+    assert r["mark"]["mapped"] and "gui_capture.npz" in r["mark"]["text"] and not r["mark_after"]
+    assert all(s.startswith("REPLAY") for s in r["idn"]) and len(r["idn"]) == 2
+    lab2 = [x["label"] for x in r["rows2"]]
+    assert lab2 == ["DPD OFF", "DPD 1", "DPD 2"], lab2
+    off1, off2 = r["rows1"][0]["worst"], r["rows2"][0]["worst"]
+    assert abs(off2 - off1) < 0.5                                     # 재생 OFF ≈ 데모 OFF (test_replay.py 와 같은 범위)
+    assert min(x["worst"] for x in r["rows2"][1:]) < off2 - 6.0
+    assert r["sock_calls"] == []
     assert not [s for s in r["shown"] if s[0] == "showerror"], r["shown"]
 
 

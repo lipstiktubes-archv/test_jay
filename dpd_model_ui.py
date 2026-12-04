@@ -19,6 +19,7 @@ APP = "PA DPD Tester"
 FRAME_NAME = "model_io"            # 위젯 이름 (테스트가 이 이름으로 새 버튼을 찾음)
 SAVE_TEXT = "모델 저장…"
 LOAD_TEXT = "모델 불러오기…"
+CAP_TEXT = "캡처 저장…"             # 3단계: 마지막 실행의 PA 입력 · 출력 쌍 (dpd_capture_io)
 ANCHOR_TEXT = "계수 CSV…"           # 이 버튼이 있는 줄에 붙임
 
 
@@ -48,10 +49,105 @@ def attach(dpd):
         return old
     fr = ttk.Frame(row, name=FRAME_NAME, style="Card.TFrame")
     fr.pack(side="right", padx=(4, 0))
+    ttk.Button(fr, text=CAP_TEXT, command=lambda: save_capture(dpd)).pack(side="right", padx=(4, 0))
     ttk.Button(fr, text=LOAD_TEXT, command=lambda: load_model(dpd)).pack(side="right", padx=(4, 0))
     ttk.Button(fr, text=SAVE_TEXT, command=lambda: save_model(dpd)).pack(side="right", padx=(4, 0))
+    # 3단계: 재생 모드 표시 (장비 주소가 replay:… 이면 보임) - 기록 칸 맨 위 빨간 띠 (버튼 줄 위, 창이 좁아도 안 밀림) + 창 제목 끝
+    lbl = tk.Label(row.master, name=FRAME_NAME + "_replay", text="", fg="#ffffff", bg="#c62828",
+                   font=("TkDefaultFont", 10, "bold"), padx=6, anchor="w")
+    lbl._replay_before = row
     dpd.model_io_frame = fr
+    dpd.replay_mark = lbl
+    try:                                              # 캡처 모으기 · replay: 주소 연결 (instruments / dpd_engine 을 바깥에서 감쌈)
+        import replay_bench
+        replay_bench.install()
+    except Exception as e:
+        _log(dpd, "⚠ 재생 · 캡처 준비 실패: %s: %s" % (type(e).__name__, e))
+    _replay_tick(dpd)
     return fr
+
+
+# ------------------------------------------------------------------ 3단계: 재생 모드 표시
+REPLAY_TITLE = " · ⟲ 재생 모드 (실제 장비 아님)"
+
+
+def replay_state(dpd):
+    """지금 장비 주소가 replay:… 이면 캡처 파일 이름, 아니면 None"""
+    import replay_bench
+    for k in ("smw", "fsw"):
+        try:
+            h = dpd.dev_addr(k)[0]
+        except Exception:
+            h = ""
+        pth = replay_bench.replay_path(h)
+        if pth:
+            return os.path.basename(pth.replace("\\", "/")) or "?"
+    return None
+
+
+def _replay_tick(dpd, ms=1000):
+    """1 초마다 (화면 스레드) 주소 칸을 보고 재생 모드 표시를 켜고 끔"""
+    try:
+        name = replay_state(dpd)
+        lbl = dpd.replay_mark
+        root = dpd.root.winfo_toplevel()
+        t = root.title()
+        if name:
+            txt = "⟲ 재생 모드: 캡처 %s 로 만든 PA (실제 장비 아님)" % name
+            if lbl.cget("text") != txt:
+                lbl.configure(text=txt)
+            if not lbl.winfo_manager():
+                lbl.pack(side="top", fill="x", pady=(0, 4), before=lbl._replay_before)
+            if REPLAY_TITLE not in t:
+                root.title(t + REPLAY_TITLE)
+            if not getattr(dpd, "_replay_logged", None) == name:
+                dpd._replay_logged = name
+                _log(dpd, "⟲ 재생 모드: 장비 주소가 replay:%s → 실제 장비 대신 캡처로 만든 PA 로 측정합니다" % name)
+        else:
+            if lbl.winfo_manager():
+                lbl.pack_forget()
+            if REPLAY_TITLE in t:
+                root.title(t.replace(REPLAY_TITLE, ""))
+            dpd._replay_logged = None
+    except Exception:
+        pass
+    try:
+        dpd.root.after(ms, lambda: _replay_tick(dpd, ms))
+    except Exception:
+        pass
+
+
+# ------------------------------------------------------------------ 3단계: 캡처 저장
+def save_capture(dpd):
+    import dpd_capture_io as CIO
+    if getattr(dpd, "worker", None):
+        messagebox.showinfo(APP, "측정 중에는 저장할 수 없습니다. 끝난 뒤에 저장하세요.", parent=_parent(dpd))
+        return None
+    eng = None
+    for e_ in (getattr(dpd, "engine", None), getattr(dpd, "_last_eng", None)):
+        if e_ is not None and CIO.pairs_of(e_):
+            eng = e_
+            break
+    if eng is None:
+        messagebox.showinfo(APP, "저장할 캡처가 없습니다. DPD 측정을 실행한 뒤에 저장하세요.", parent=_parent(dpd))
+        return None
+    path = filedialog.asksaveasfilename(parent=_parent(dpd), title="측정 캡처 저장", defaultextension=CIO.FILE_EXT,
+                                        filetypes=[("DPD 캡처", "*" + CIO.FILE_EXT)], initialfile=CIO.default_name(eng),
+                                        initialdir=(getattr(dpd, "s", None) or {}).get("save_dir") or None)
+    if not path:
+        return None
+    try:
+        path = CIO.save_engine(path, eng)
+    except Exception as e:
+        messagebox.showerror(APP, "캡처 저장 실패: %s" % e, parent=_parent(dpd))
+        return None
+    try:
+        dpd.remember_dir(path)
+    except Exception:
+        pass
+    _log(dpd, "캡처 저장: %s · %s" % (path, CIO.load(path).summary()))
+    _log(dpd, "  재생하려면 장비 주소 칸에 replay:%s" % path)
+    return path
 
 
 def _parent(dpd):
@@ -130,9 +226,14 @@ def load_model(dpd, path=None, ask=True):
     _log(dpd, "모델 불러옴: %s · %s" % (os.path.basename(path), L.summary()))
     for d in diff:
         _log(dpd, "  ⚠ 신호 다름: %s" % d)
+    cdiff = condition_diffs(L, p)                       # 3단계: 주파수 · 손실 · ACLR 읽기 등 '조건 다름' (경고만 · 막지 않음)
+    for d in cdiff:
+        _log(dpd, "  ⚠ 조건 다름: %s" % d)
     ex = L.extra()
     sg = ex.get("sg_dbm")
     q = "%s\n\n" % L.summary()
+    if cdiff:
+        q += "⚠ 저장 때 조건과 다릅니다 (ACLR 이 저장 때와 다를 수 있음):\n- " + "\n- ".join(cdiff) + "\n\n"
     if diff:
         q += "⚠ 저장 때 신호와 지금 신호가 다릅니다:\n- " + "\n- ".join(diff) + "\n\n그래도 이 모델을 지금 신호에 적용해 측정할까요?"
     else:
@@ -142,6 +243,21 @@ def load_model(dpd, path=None, ask=True):
         return L
     start_loaded(dpd, L, allow_other_signal=bool(diff))
     return L
+
+
+def condition_diffs(L, p):
+    """불러온 모델 vs 지금 설정 (재생 모드면 + 재생 캡처 조건) → '조건 다름' 문장 목록"""
+    import dpd_capture_io as CIO
+    out = CIO.model_vs_conditions(L, p, "지금")
+    try:
+        import replay_bench
+        pth = replay_bench.replay_path(p.get("smw_host")) or replay_bench.replay_path(p.get("fsw_host"))
+        if pth:
+            cap, _pa = replay_bench.pa_for(pth)
+            out += ["(재생 캡처) " + d for d in CIO.model_vs_conditions(L, cap.cond, "캡처")]
+    except Exception as e:
+        out.append("재생 캡처 조건을 못 읽음: %s" % e)
+    return out
 
 
 def start_loaded(dpd, L, allow_other_signal=False):

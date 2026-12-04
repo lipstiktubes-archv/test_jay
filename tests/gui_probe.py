@@ -140,6 +140,59 @@ def model_io_run(app, root, out_dir):
                 run_restored="run" not in getattr(eng, "__dict__", {}))
 
 
+def replay_run(app, root, out_dir):
+    """모드 replay_run: 데모로 DPD → [캡처 저장…] → Bench 장비 주소를 replay:<캡처> 로 → 재생 모드 표시 확인 → DPD (새 학습)
+    → 주소를 demo 로 되돌림 → 표시가 꺼지는지. 그동안 소켓 연결 시도를 기록 (있으면 실패)"""
+    import socket
+    from tkinter import filedialog, messagebox
+    import dpd_model_ui
+    shown, sock_calls = [], []
+    for nm in ("showinfo", "showwarning", "showerror"):
+        setattr(messagebox, nm, lambda *a, _n=nm, **k: shown.append([_n, str(a[1] if len(a) > 1 else a)]))
+    messagebox.askyesno = lambda *a, **k: True
+    dpd = app.dpd
+    p0 = dpd.params()
+    if any(str(p0.get(k)).lower() != "demo" for k in ("smw_host", "fsw_host")):
+        return dict(error="장비 주소가 demo 가 아님 - 멈춤")
+    dpd.v["model"].set("gmp")
+    pump(root, 0.3)
+    for k, v in (("n_sym", "8"), ("iters", "2"), ("aclr_src", "iq"), ("run_mode", "one"), ("sg_max_dbm", "20"), ("sg_dbm", "3")):
+        dpd.v[k].set(v)
+    dpd.v["auto_model"].set(False)
+    dpd.start(True)
+    ok1 = wait_worker(dpd, root)
+    rows1 = [dict(label=r["label"], worst=float(max(r["aclr_l"], r["aclr_u"]))) for r in dpd.results]
+    path = os.path.join(out_dir, "gui_capture.npz")
+    filedialog.asksaveasfilename = lambda *a, **k: path
+    saved = dpd_model_ui.save_capture(dpd)
+    title0 = app.root.title()
+    orig_cc = socket.create_connection
+
+    def rec(*a, **k):
+        sock_calls.append(repr(a)[:80])
+        raise OSError("테스트: 연결 막음")
+    socket.create_connection = rec
+    try:
+        app.var_smw_host.set("replay:" + path)
+        app.var_fsw_host.set("replay:" + path)
+        pump(root, 1.5)
+        title_r = app.root.title()
+        mark = dict(mapped=bool(dpd.replay_mark.winfo_ismapped()), text=str(dpd.replay_mark.cget("text")))
+        dpd.start(True)
+        ok2 = wait_worker(dpd, root)
+        rows2 = [dict(label=r["label"], worst=float(max(r["aclr_l"], r["aclr_u"]))) for r in dpd.results]
+        eng = dpd.engine or getattr(dpd, "_last_eng", None)
+        idn = [getattr(eng.smw, "idn", ""), getattr(eng.fsw, "idn", "")] if eng is not None and eng.smw is not None else []
+    finally:
+        app.var_smw_host.set("demo")
+        app.var_fsw_host.set("demo")
+        pump(root, 1.5)
+        socket.create_connection = orig_cc
+    return dict(ok1=ok1, ok2=ok2, rows1=rows1, rows2=rows2, saved=bool(saved and os.path.exists(saved)),
+                title0=title0, title_replay=title_r, title_after=app.root.title(), mark=mark,
+                mark_after=bool(dpd.replay_mark.winfo_ismapped()), idn=idn, sock_calls=sock_calls, shown=shown)
+
+
 def main():
     appdata, mode, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
     os.environ["APPDATA"] = appdata
@@ -160,6 +213,8 @@ def main():
     res["dpd"] = snapshot(app)
     if mode == "model_io_run":
         res["model_io_run"] = model_io_run(app, root, os.path.dirname(out_path))
+    if mode == "replay_run":
+        res["replay_run"] = replay_run(app, root, os.path.dirname(out_path))
     app.set_view("psu")
     pump(root, 1.0)
     res["psu"] = snapshot(app)
