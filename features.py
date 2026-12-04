@@ -27,10 +27,12 @@ SWITCHES = {
     "rto":           (False, "RTO2044 전류계: 장비 탭의 'RTO2044 (전류)' 탭 · 맨 위 RTO 표시 · [▶ 전류 측정 시작] 버튼"),
     "analyzer":      (False, "PA Analyzer 연동: 맨 위 PA Analyzer 표시 · [그래프] 메뉴의 'PA Analyzer 그래프 창 열기'"),
     "bench_records": (False, "Bench 그래프/기록: [파일] 메뉴의 측정 기록 엑셀/CSV/복사/.pam/지우기 · [그래프] 메뉴의 '그래프 새 창'"),
-    "psu_trend":     (False, "전원 트렌드: 파워서플라이 화면의 Vdd 전류 추이 그래프 · 바이어스 칸의 작은 추이 그래프"),
+    "psu_trend":     (True,  "전원 트렌드: 파워서플라이 화면의 Vdd 전류 추이 그래프 · 바이어스 칸의 작은 추이 그래프 "
+                             "(감시 표시라 기본 보임 - 주인 결정)"),
     "dpd_queue":     (False, "DPD 9 카드 '자동 실험 (큐)' 전체"),
     "claude":        (False, "9 카드 안 'Claude FSW 제어' 와 'Claude 설명' 칸"),
     "discovery":     (True,  "맨 위 모드 탭 '🔎 장비 검색' (*IDN? 검색 · 역할 제안 · 식별, Site1 진입점에서 붙음)"),
+    "model_io":      (True,  "모델 저장/불러오기, 캡처 저장 버튼 (DPD 아래 기록 칸 · dpd_model_ui.py)"),
 }
 
 DPD_ONLY = {k: v[0] for k, v in SWITCHES.items()}

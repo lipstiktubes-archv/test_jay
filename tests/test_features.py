@@ -38,8 +38,9 @@ def test_defaults_when_file_missing(tmp_path):
     assert info["source"] == "default" and info["warnings"] == []
     f = info["flags"]
     assert f["dpd"] is True and f["bias"] is True
-    for k in ("bench_measure", "rto", "analyzer", "bench_records", "psu_trend", "dpd_queue", "claude"):
+    for k in ("bench_measure", "rto", "analyzer", "bench_records", "dpd_queue", "claude"):
         assert f[k] is False, k
+    assert f["psu_trend"] is True                     # 감시 표시라 기본 보임 (주인 결정)
     assert set(f) == set(F.SWITCHES)
 
 

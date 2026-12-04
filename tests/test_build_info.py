@@ -9,7 +9,7 @@ pytestmark = pytest.mark.correctness
 
 def test_repo_file_has_label_and_format_placeholders():
     d = B.read_file()
-    assert d["label"].startswith("dpd-only")
+    assert d["label"].startswith("dpd-")             # dpd-only … / dpd-site1 … (브랜치 묶음 이름)
     assert d["commit"] == "$Format:%h$"             # git 폴더에서는 그대로 (zip 으로 받을 때만 채워짐)
 
 

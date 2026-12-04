@@ -22,7 +22,7 @@ pytestmark = [pytest.mark.gui, pytest.mark.correctness]
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROBE = os.path.join(HERE, "gui_probe_site1.py")
 DEMO_SETTINGS = {"smw_host": "demo", "fsw_host": "demo", "psu_host": "demo", "psu_e_addr": "DEMO", "psu_n_addr": "DEMO"}
-NEW = ("disc_tab", "discovery_host", "safety_")
+NEW = ("disc_tab", "discovery_host", "safety_", ".model_io")
 
 
 def probe(tmp_path, name, mode, features=None):
@@ -77,7 +77,7 @@ def test_titles(runs):
     assert "Site1" not in runs["original"]["start"]["title"]
     for k in ("all_on", "default"):
         t = runs[k]["start"]["title"]
-        assert "Site1" in t and "dpd-only" in t and t.startswith(runs["original"]["start"]["title"])
+        assert "Site1" in t and "dpd-" in t and t.startswith(runs["original"]["start"]["title"])
 
 
 def test_default_hides_bench_keeps_bias_and_safety(runs):
@@ -90,15 +90,55 @@ def test_default_hides_bench_keeps_bias_and_safety(runs):
     assert s["bias_box"] is True
     assert "■ 바이어스 OFF" in s["bias_buttons"] and "▶ 바이어스 ON" in s["bias_buttons"]
     assert "▶▶ ON + 측정" not in s["bias_buttons"]
-    assert s["mini_trend"] is False and s["psu_trend"] is False
-    assert [c[0] for c in s["trend_parent_children"]] == ["Canvas"]   # 숨기는 추이 틀에 OFF 버튼 · 경고 없음
+    assert s["mini_trend"] is True and s["psu_trend"] is True          # 감시 표시는 기본 보임 (주인 결정)
+    assert [c[0] for c in s["trend_parent_children"]] == ["Canvas"]   # 숨길 때도 추이 틀에 OFF 버튼 · 경고 없음
     tabs = dict(s["equip_tabs"])
     assert tabs["RTO2044 (전류)"] == "hidden" and tabs["파워서플라이 연결 · SCPI"] == "normal"
+    assert s["da_off"] == {"found": True, "tab": "파워서플라이 연결 · SCPI", "tab_state": "normal"}
+    mi = d["dpd"]["model_io"]
+    assert mi["mapped"] and mi["buttons"] == ["캡처 저장…", "모델 불러오기…", "모델 저장…"]
     assert not any("숨기지 못함" in x for x in s["features_log"] + d["dpd"]["features_log"])
     # 파워서플라이 화면: 안전 설정 칸 보임
     ps = d["psu"]["widgets"]
     assert any("safety_psu" in k and v[1] for k, v in ps.items())
     assert d["after_pulse_request"] == {"view": "dpd"}
+
+
+@pytest.mark.parametrize("feat", [{"bias": False}, {"preset": "all", "bias": False},
+                                  {"bias": False, "psu_trend": False, "dpd": False}])
+def test_bias_false_keeps_driver_amp_off(tmp_path, feat):
+    """Site1 bias=false: '파워서플라이 연결 · SCPI' 탭 안에 [드라이버 앰프 OFF] 가 있으므로 그 탭은 숨기지 않는다.
+    바이어스 칸 (POWER 램프 · ■ 바이어스 OFF) · 긴급 정지도 남는다"""
+    d = probe(tmp_path, "b", "switched", feat)
+    s = d["start"]
+    assert s["da_off"] == {"found": True, "tab": "파워서플라이 연결 · SCPI", "tab_state": "normal"}
+    assert s["bias_box"] is True and "■ 바이어스 OFF" in s["bias_buttons"]
+    assert s["estop"] is True                                          # 맨 위 [■ 긴급 정지 (Esc)] 보임
+    assert any(x.startswith("안 숨김: 장비 탭 '파워서플라이 연결") for x in s["features_log"])
+    assert s["view_btns"]["psu"] is False and d["psu"]["view"] == "psu"   # 화면 버튼만 숨음, 전원 이상 때 화면은 열림
+
+
+def test_model_io_buttons_end_to_end_site1(tmp_path):
+    """Site1 진입점에서도 [모델 저장…] → [모델 불러오기…] 적용 (데모 장비)"""
+    d = probe(tmp_path, "mio", "model_io_run")
+    r = d["model_io_run"]
+    assert "error" not in r, r
+    assert r["ok1"] and r["ok2"] and r["saved"] and r["same_model"]
+    assert [x["label"] for x in r["rows2"]] == ["DPD OFF", "불러온 모델"]
+    assert not [s for s in r["shown"] if s[0] == "showerror"], r["shown"]
+
+
+def test_replay_mode_site1(tmp_path):
+    """Site1 진입점에서도 [캡처 저장…] → replay: 주소 → 창 제목 · 빨간 표시 '재생 모드' → 되돌리면 꺼짐, 소켓 연결 0 번"""
+    d = probe(tmp_path, "rp", "replay_run")
+    r = d["replay_run"]
+    assert "error" not in r, r
+    assert r["ok1"] and r["ok2"] and r["saved"]
+    assert "재생 모드" in r["title_replay"] and "Site1" in r["title_replay"]
+    assert "재생 모드" not in r["title0"] and "재생 모드" not in r["title_after"]
+    assert r["mark"]["mapped"] and not r["mark_after"]
+    assert all(s.startswith("REPLAY") for s in r["idn"]) and len(r["idn"]) == 2
+    assert r["sock_calls"] == []
 
 
 def test_discovery_switch_off(tmp_path):

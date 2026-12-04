@@ -4,6 +4,7 @@
   python tests/gui_probe_site1.py <APPDATA 폴더> <모드> <출력 json>
   모드: original = 원래 프로그램 (pa_bench_monitor 그대로 = 원래 Site1 실행, 진입점 안 씀)
         switched = Site1 진입점 (pa_bench_monitor_site1) · features.json (있으면 그것, 없으면 DPD 전용 기본값)
+        model_io_run · replay_run = switched + Site2 와 같은 모델 저장/불러오기 · 캡처 저장 → 재생 모드 확인 (데모 장비)
         exercise = switched + 장비 검색 탭 (가짜 VISA · 가짜 *IDN?) · 식별 · 적용 · 데모 전원 연결 뒤 안전 설정 읽기
 
 실제 장비에는 연결하지 않는다: 주소는 모두 demo / DEMO, 장비 검색은 가짜 장비 (FakeBackend) 로만.
@@ -17,7 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
-from gui_probe import pump, snapshot  # noqa: E402
+from gui_probe import model_io_run, pump, replay_run, snapshot  # noqa: E402
 
 FAKE_IDN = {
     "GPIB0::6::INSTR": "Keysight Technologies,E36155A,MY11111111,1.0.3",
@@ -81,6 +82,17 @@ def safety_state(app):
     return dict(attached=True, boxes={k: dict(dev=b.dev_rows, prog=b.prog_rows, state=b.lbl_state.cget("text"),
                                               parent=str(b.frame.master)) for k, b in s.boxes.items()},
                 reads=list(s.reads))
+
+
+def da_off_state(app):
+    """외부 전원 칸의 [드라이버 앰프 OFF] 버튼: 있는지 · 그 버튼이 든 장비 탭 이름과 상태 (hidden 이면 사람이 못 누름)"""
+    import feature_ui
+    out = dict(found=False, tab=None, tab_state=None)
+    for tid in app.nb.tabs():
+        tab = app.nb.nametowidget(tid)
+        if any("드라이버 앰프 OFF" in t for t in feature_ui._keep_buttons(tab)):
+            out.update(found=True, tab=app.nb.tab(tid, "text"), tab_state=str(app.nb.tab(tid, "state")))
+    return out
 
 
 def exercise(app, root, res):
@@ -177,12 +189,17 @@ def main():
            "has_ext_psu": getattr(app, "ext_psu", None) is not None, "site2_loaded": "site2" in sys.modules}
     res["start"]["discovery"] = disc_state(app)
     res["start"]["safety"] = safety_state(app)
+    res["start"]["da_off"] = da_off_state(app)
     if mode == "exercise":
         exercise(app, root, res)
     else:
         app.set_view("dpd")
         pump(root, 2.0)
         res["dpd"] = snapshot(app)
+        if mode == "model_io_run":                     # Site2 와 같은 도우미 (tests/gui_probe.py)
+            res["model_io_run"] = model_io_run(app, root, os.path.dirname(out_path))
+        if mode == "replay_run":
+            res["replay_run"] = replay_run(app, root, os.path.dirname(out_path))
         app.set_view("psu")
         pump(root, 1.0)
         res["psu"] = snapshot(app)
