@@ -216,11 +216,26 @@ def attach_extras(app, site):
     하나가 실패해도 프로그램 시작은 막지 않음"""
     import discovery_ui
     import safety_ui
+    attach_psu_layout(app)
     for name, fn in (("장비 검색", lambda: discovery_ui.attach(app, site)), ("안전 설정", lambda: safety_ui.attach(app))):
         try:
             fn()
         except Exception as e:
             _log(app, "붙이지 못함: %s (%s: %s)" % (name, type(e).__name__, e))
+
+
+def attach_psu_layout(app):
+    """파워서플라이 화면 새 배치 (psu_layout.py: 왼쪽 감시 · 오른쪽 설정) - 스위치 psu_layout (기본 켬).
+    안전 설정 칸보다 먼저 부름 (그 칸을 오른쪽 맨 위에 두려고). 실패하면 바꾼 것을 되돌려 원래 배치로 뜸 → 시작은 계속"""
+    f = getattr(app, "features", None) or features.load()["flags"]
+    if not f.get("psu_layout") or getattr(app, "psu_panel", None) is None:
+        return None
+    try:
+        import psu_layout
+        return psu_layout.apply(app, log=lambda m: _log(app, m))
+    except Exception as e:
+        _log(app, "배치 바꾸지 못함: 파워서플라이 화면 (%s: %s)" % (type(e).__name__, e))
+        return None
 
 
 # ------------------------------------------------------------------ DPD 탭 (pa_dpd_tester.App)

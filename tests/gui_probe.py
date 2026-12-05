@@ -443,6 +443,37 @@ def walk_all(w):
         yield from walk_all(c)
 
 
+def fail_layout():
+    """환경 변수 PSU_LAYOUT_FAIL 이 있으면 psu_layout 이 반쯤 바꾼 뒤 실패하게 함 (되돌리기 확인)"""
+    if not os.environ.get("PSU_LAYOUT_FAIL"):
+        return
+    import psu_layout
+    orig = psu_layout.Layout.build
+
+    def build(self):
+        orig(self)
+        raise RuntimeError("시험: 배치 바꾸기 실패")
+    psu_layout.Layout.build = build
+
+
+def psu_shot(app, root):
+    """환경 변수 PSU_SHOT 이 있으면 파워서플라이 화면을 그 PNG 로 (데모 주소 · 장비 연결 전 · PSU_GEOM 창 크기)"""
+    if os.environ.get("PSU_GEOM"):                # 창 크기 (화면 찍기 없이도)
+        root.geometry(os.environ["PSU_GEOM"])
+        app.set_view("psu")
+        pump(root, 1.5)
+    if not os.environ.get("PSU_SHOT"):
+        return None
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import xshot
+        app.set_view("psu")
+        pump(root, 1.5)
+        return xshot.grab(app.root, os.environ["PSU_SHOT"])
+    except Exception as e:
+        return "실패: %s: %s" % (type(e).__name__, e)
+
+
 def main():
     appdata, mode, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
     os.environ["APPDATA"] = appdata
@@ -453,6 +484,7 @@ def main():
     if mode == "original":
         feature_ui.apply_bench = lambda app, info=None: None
         feature_ui.attach_extras = lambda app, site: None
+    fail_layout()
     import pa_bench_monitor_site2  # noqa: F401  (site2.install · BenchApp.__init__ 감싸기)
     import pa_bench_monitor as bm
     root = tk.Tk()
@@ -477,6 +509,11 @@ def main():
     app.set_view("psu")
     pump(root, 1.0)
     res["psu"] = snapshot(app)
+    res["psu_shot"] = psu_shot(app, root)
+    if mode == "psu_layout":                  # 새 배치 확인 (데모 전원 연결 · [OFF] · [■ 긴급 정지] 누르기 - 전압 안 바꿈)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import psu_layout_probe
+        res["psu_layout"] = psu_layout_probe.check(app, root, "DEMO + DEMO", "N6705C=DEMO, DRV=DEMO, PK=DEMO")
     app.set_view("pulse")                 # 숨긴 화면으로 가라는 요청 → 보이는 화면으로 바뀌어야 (switched)
     pump(root, 1.0)
     res["after_pulse_request"] = {"view": app.view}

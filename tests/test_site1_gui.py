@@ -25,14 +25,15 @@ DEMO_SETTINGS = {"smw_host": "demo", "fsw_host": "demo", "psu_host": "demo", "ps
 NEW = ("disc_tab", "discovery_host", "safety_", ".model_io")
 
 
-def probe(tmp_path, name, mode, features=None):
+def probe(tmp_path, name, mode, features=None, env=None):
     appdata = tmp_path / name
     (appdata / "PABenchMonitor").mkdir(parents=True)
     (appdata / "PABenchMonitor" / "settings.json").write_text(json.dumps(DEMO_SETTINGS), encoding="utf-8")
     if features is not None:
         (appdata / "PABenchMonitor" / "features.json").write_text(json.dumps(features), encoding="utf-8")
     out = tmp_path / (name + ".json")
-    r = subprocess.run([GUI_PY, PROBE, str(appdata), mode, str(out)], capture_output=True, text=True, timeout=240)
+    r = subprocess.run([GUI_PY, PROBE, str(appdata), mode, str(out)], capture_output=True, text=True, timeout=240,
+                       env=dict(os.environ, **(env or {})))
     assert r.returncode == 0 and out.exists(), r.stdout[-3000:] + r.stderr[-3000:]
     return json.loads(out.read_text(encoding="utf-8"))
 
@@ -41,7 +42,7 @@ def probe(tmp_path, name, mode, features=None):
 def runs(tmp_path_factory):
     t = tmp_path_factory.mktemp("gui1")
     return dict(original=probe(t, "original", "original"),
-                all_on=probe(t, "all_on", "switched", {"preset": "all"}),
+                all_on=probe(t, "all_on", "switched", {"preset": "all", "psu_layout": False}),   # 새 배치만 끔 = 원래 배치
                 default=probe(t, "default", "switched"))
 
 
@@ -52,7 +53,10 @@ def test_site1_path_has_no_site2(runs):
 
 
 def test_all_on_equals_original_plus_new(runs):
-    o, a = runs["original"], runs["all_on"]
+    _same_as_original(runs["original"], runs["all_on"])
+
+
+def _same_as_original(o, a):
     for stage in ("start", "dpd", "psu"):
         wo, wa = o[stage]["widgets"], a[stage]["widgets"]
         assert set(wo) <= set(wa), "%s: 원래 위젯이 없어짐" % stage
@@ -207,3 +211,22 @@ def test_safety_reads_without_writes(ex):
     assert sf["boxes"]["smw"]["dev"] and sf["boxes"]["smw"]["dev"][0][0] == "RF 레벨 상한 (장비)"
     assert ex["safety_bias_on"]["new_reads"] == [] and "바이어스 켜짐" in ex["safety_bias_on"]["state"]
     assert ex["connected"]                                             # 데모 전원 연결 → '연결됨' 목록에 들어감
+
+
+# ------------------------------------------------------------------ 파워서플라이 화면 새 배치 (psu_layout) - Site2 와 같은 방식
+def test_psu_layout_site1(tmp_path):
+    from test_feature_ui_gui import assert_psu_layout
+    d = probe(tmp_path, "lay", "psu_layout")
+    assert any(x.startswith("배치 바꿈: 파워서플라이 화면") for x in d["start"]["features_log"])
+    assert_psu_layout(d["psu_layout"])
+
+
+def test_psu_layout_off_is_original_site1(runs):
+    assert not any("배치" in x for x in runs["all_on"]["start"]["features_log"])
+    assert any(x.startswith("배치 바꿈") for x in runs["default"]["start"]["features_log"])
+
+
+def test_psu_layout_failure_falls_back_site1(tmp_path, runs):
+    a = probe(tmp_path, "layfail", "switched", {"preset": "all"}, env={"PSU_LAYOUT_FAIL": "1"})
+    assert any("원래 배치로 되돌림" in x for x in a["start"]["features_log"])
+    _same_as_original(runs["original"], a)

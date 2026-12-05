@@ -109,7 +109,14 @@ class Safety:
         self.reads = []                                  # 장비에 보낸 질의 기록 (테스트 · 진단, 질의 글자만)
         P = getattr(app, "psu_panel", None)
         if P is not None:
-            self.boxes["psu"] = Box(P.box_right, "safety_psu", "파워서플라이 · 외부 전원", lambda: self.read("psu", force=True))
+            L = getattr(app, "psu_layout", None)        # 새 배치 (psu_layout.py): 오른쪽 설정 쪽 맨 위
+            parent = P.box_left if L is not None else P.box_right
+            self.boxes["psu"] = Box(parent, "safety_psu", "파워서플라이 · 외부 전원", lambda: self.read("psu", force=True))
+            if L is not None:
+                try:
+                    L.add_setting(self.boxes["psu"].frame, first=True)
+                except Exception:                        # 못 옮겨도 칸은 왼쪽 틀 아래에 보임
+                    pass
         for key, text in (("smw", "SMW200A"), ("fsw", "FSW")):
             f = self._tab(text)
             if f is not None:

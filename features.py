@@ -34,6 +34,8 @@ SWITCHES = {
     "discovery":     (True,  "맨 위 모드 탭 '🔎 장비 검색' (*IDN? 검색 · 역할 제안 · 식별, Site1 진입점에서 붙음)"),
     "model_io":      (True,  "모델 저장/불러오기, 캡처 저장 · 재생 · Surrogate 비교 · Simulation "
                              "(DPD 아래 기록 칸 버튼 · replay: / sim: 주소 · dpd_model_ui.py)"),
+    "psu_layout":    (True,  "파워서플라이 화면 새 배치: 왼쪽 = 감시 (전압 · 전류 · 추이 · 상태 · 작은 ON/OFF · 긴급 정지), "
+                             "오른쪽 = 설정 (안전 설정 칸 · 바이어스 설정 · 제어 잠금 · Site2 Vdd). false = 원래 배치 (psu_layout.py)"),
 }
 
 DPD_ONLY = {k: v[0] for k, v in SWITCHES.items()}

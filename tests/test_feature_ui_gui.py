@@ -57,8 +57,9 @@ def probe(tmp_path, name, mode, features=None, env=None):
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory):
     t = tmp_path_factory.mktemp("gui")
+    # all_on: 모든 스위치 true 에서 파워서플라이 새 배치만 끔 (psu_layout=false = 원래 배치) → 원래 화면과 비교
     return dict(original=probe(t, "original", "original"),
-                all_on=probe(t, "all_on", "switched", {"preset": "all"}),
+                all_on=probe(t, "all_on", "switched", {"preset": "all", "psu_layout": False}),
                 default=probe(t, "default", "switched"))
 
 
@@ -128,7 +129,7 @@ def test_model_io_row_not_clipped_site2(runs, k):
 
 def test_all_on_model_io_off_equals_original(tmp_path, runs):
     """model_io=false 면 새 버튼을 안 붙인다 → 모두 true 와 원래 화면이 같다 (장비 검색 탭 · 안전 설정 칸만 더 있음)"""
-    a = probe(tmp_path, "all_no_mio", "switched", {"preset": "all", "model_io": False})
+    a = probe(tmp_path, "all_no_mio", "switched", {"preset": "all", "model_io": False, "psu_layout": False})
     _same_as_original(runs["original"], a, new_ok=False)
     assert a["dpd"]["model_io"] is None
 
@@ -366,3 +367,62 @@ def test_surrogate_compare_and_simulation_end_to_end(tmp_path):
 def test_title_has_build_version(runs):
     for k in ("original", "all_on", "default"):
         assert "dpd-" in runs[k]["start"]["title"]                    # dpd_version.txt label (dpd-only … / dpd-site1 …)
+
+
+# ------------------------------------------------------------------ 파워서플라이 화면 새 배치 (psu_layout, 5단계)
+def assert_psu_layout(r):
+    """왼쪽 위: 긴급 정지 · 빨간 OFF · ON · 램프 · 진행 글 · 이상 글, 그 아래 전류 추이 · 전류 숫자 (그려짐 · 창 안 · 안 가림 ·
+    글자 폭 · 왼쪽 칸). 오른쪽: 안전 설정 칸 · 바이어스 설정. 누르면 원래 명령. 데모 연결 뒤 읽기 · 추이 계속"""
+    assert r["layout"] is True
+    assert r["outer_scroll"] is False                                # 바깥은 안 밀림 → 상태 칸이 늘 맨 위
+    for k in ("estop", "off", "on", "lamp", "seq", "warn", "trend", "e_im"):
+        mapped, inside, uncovered, wide, left, _t = r["vis"][k]
+        assert mapped and inside and uncovered and wide and left, (k, r["vis"][k])
+    assert r["off_color"] == "#c62828" and r["estop_color"] == "#c62828"   # 바이어스 OFF · 긴급 정지 = 빨강
+    assert r["vis_safety"][:4] == [True, True, True, True] and r["safety_right"] and r["settings_right"]
+    assert r["clip"] and all(w >= req and right <= box + 1 for _t, w, req, right, box in r["clip"]), r["clip"]
+    assert any("연결" in m for nm, m in r["off_pressed"] if nm == "showwarning")   # [OFF] = 원래 power_off (연결 전 경고)
+    assert r["connected"] and r["polling"]
+    assert r["trend_n"][1] > r["trend_n"][0] >= 3 and r["trend_items"] > 0      # 전류 읽기 · 추이 계속
+    assert r["e_im"] != "---"
+    assert [nm for nm, _m in r["estop_pressed"]] == ["askyesno"] and "긴급 정지" in r["estop_pressed"][0][1]
+    assert r["seq_running"] is False                                 # 확인 창에 '아니오' → 전압 안 바꿈
+    for k, v in r["vis_after"].items():
+        assert v[0] and v[1] and v[2], (k, v)
+
+
+def test_psu_layout_site2(tmp_path):
+    """Site2 (이번 벤치) 기본값 = 새 배치. docs/FEATURES.md 14절"""
+    d = probe(tmp_path, "lay", "psu_layout")
+    assert any(x.startswith("배치 바꿈: 파워서플라이 화면") for x in d["start"]["features_log"])
+    assert_psu_layout(d["psu_layout"])
+    # 'Site2 Vdd 2 대' 칸 · 제어 잠금 칸도 오른쪽 (그려짐)
+    w = d["psu"]["widgets"]
+    assert any(k.endswith("psu_bias_settings") and v[1] for k, v in w.items())
+
+
+@pytest.mark.parametrize("geom,chan", [("1920x1160+0+0", True), ("1600x900+0+0", False)])
+def test_psu_layout_window_sizes(tmp_path, geom, chan):
+    """창 크기별: 바이어스 OFF · 긴급 정지 · 전류 추이 · E36155A 전류 · On/Off 는 늘 스크롤 없이 보임.
+    N6705C 채널별 [On/Off] 는 1920 x 1160 에서 스크롤 없이 보이고, 1600 x 900 에서는 왼쪽 아래 칸을 스크롤해야 보임 (보고서 4차)"""
+    d = probe(tmp_path, "g", "psu_layout", env={"PSU_GEOM": geom})
+    r = d["psu_layout"]
+    assert r["geometry"].startswith(geom.split("+")[0])
+    for k in ("estop", "off", "trend", "e_im"):
+        assert r["vis"][k][:3] == [True, True, True], (k, r["vis"][k])
+    assert r["vis_e_led"][:3] == [True, True, True]
+    assert all(v[2] == chan for v in r["vis_n_leds"].values()), r["vis_n_leds"]
+    assert r["outer_scroll"] is False and r["polling"]
+
+
+def test_psu_layout_off_is_original(runs):
+    """psu_layout=false = 원래 배치 (모두 켬 비교 테스트가 이 값으로 원래 화면과 같음을 확인). 배치 로그 없음"""
+    assert not any("배치" in x for x in runs["all_on"]["start"]["features_log"])
+    assert any(x.startswith("배치 바꿈") for x in runs["default"]["start"]["features_log"])
+
+
+def test_psu_layout_failure_falls_back_to_original(tmp_path, runs):
+    """배치 바꾸기가 반쯤 하다 실패해도 → 바꾼 것을 되돌려 원래 배치로 뜸 (모두 켬 + 새 배치 켬 + 일부러 실패 = 원래 화면)"""
+    a = probe(tmp_path, "layfail", "switched", {"preset": "all"}, env={"PSU_LAYOUT_FAIL": "1"})
+    assert any("원래 배치로 되돌림" in x for x in a["start"]["features_log"])
+    _same_as_original(runs["original"], a, new_ok=True)

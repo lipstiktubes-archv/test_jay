@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
-from gui_probe import model_io_run, pump, replay_run, snapshot  # noqa: E402
+from gui_probe import fail_layout, model_io_run, psu_shot, pump, replay_run, snapshot  # noqa: E402
 
 FAKE_IDN = {
     "GPIB0::6::INSTR": "Keysight Technologies,E36155A,MY11111111,1.0.3",
@@ -177,6 +177,7 @@ def main():
     sys.path.insert(0, ROOT)
     os.chdir(ROOT)
     import tkinter as tk
+    fail_layout()
     if mode == "original":
         import pa_bench_monitor as bm
     else:
@@ -203,6 +204,10 @@ def main():
         app.set_view("psu")
         pump(root, 1.0)
         res["psu"] = snapshot(app)
+        res["psu_shot"] = psu_shot(app, root)
+        if mode == "psu_layout":                       # 새 배치 확인 (데모 전원 연결 · [OFF] · [■ 긴급 정지] - 전압 안 바꿈)
+            import psu_layout_probe
+            res["psu_layout"] = psu_layout_probe.check(app, root, "DEMO", "DEMO")
         app.set_view("pulse")
         pump(root, 1.0)
         res["after_pulse_request"] = {"view": app.view}

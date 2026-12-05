@@ -17,6 +17,7 @@ _init = bm.BenchApp.__init__
 def _init1(self, *a, **k):
     _init(self, *a, **k)             # 원래 Bench + ext_psu.attach (Site1 외부 전원)
     feature_ui.apply_bench(self)     # 화면 요소만 숨김 (기능 · 백그라운드 동작 · 바이어스 순서는 그대로). 모두 true = 원래 화면
+    feature_ui.attach_psu_layout(self)   # 파워서플라이 화면 왼쪽 감시 · 오른쪽 설정 (psu_layout=false 면 원래 배치, 실패해도 시작은 계속)
     for name, fn in (("장비 검색", lambda: discovery_ui.attach(self, SITE)), ("안전 설정", lambda: safety_ui.attach(self))):
         try:                         # 붙이기가 실패해도 프로그램 시작은 막지 않음
             fn()
