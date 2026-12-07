@@ -4,3 +4,7 @@ __pycache__/
 .pytest_cache/
 build/
 dist/
+# 문서용 글꼴은 저장소에 넣지 않음 (docs/tools/README.md)
+*.ttf
+*.otf
+*.ttc
