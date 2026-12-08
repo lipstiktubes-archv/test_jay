@@ -357,6 +357,29 @@ def korean_fonts(root):
             continue
 
 
+def estop_first(root):
+    """그림용: Linux 글꼴이 넓어 맨 위 막대가 넘치면 맨 나중에 pack 한 [■ 긴급 정지 (Esc)] 가 자리를 못 받아 안 그려짐
+    → 그 버튼만 막대의 첫 pack 순서로 옮겨 자리를 먼저 받게 함 (side='right' 그대로라 보이는 위치는 Windows 와 같은
+    오른쪽 끝. 대신 넘친 만큼 왼쪽 줄의 끝 (테마 버튼 등) 이 잘림). 프로그램 코드는 그대로"""
+    try:
+        b = find(root, "긴급 정지 (Esc)", cls=("Button",))
+    except LookupError:
+        b = next((w for w in walk(root) if "긴급 정지 (Esc)" in (text_of(w) or "") and w.winfo_class() == "Button"),
+                 None)
+    if b is None:
+        print("  긴급 정지 버튼 못 찾음")
+        return False
+    bar = b.master
+    first = [w for w in bar.pack_slaves() if w is not b]
+    if not first:
+        return False
+    info = b.pack_info()
+    info.pop("in", None)
+    b.pack_forget()
+    b.pack(before=first[0], **info)
+    return True
+
+
 # ------------------------------------------------------------------ 찍기 · 표시
 def grab_rect(box, path):
     sys.path.insert(0, TESTS)
@@ -506,6 +529,8 @@ def shots_main(out_dir):
     pump(root, 2.0)
     vb = app.view_btns
     disc = find(root, "🔎 장비 검색", exact=True)
+    estop_first(root)
+    pump(root, 0.8)
     try:
         r_estop = rect(find(root, "긴급 정지 (Esc)"), 2)
     except LookupError:

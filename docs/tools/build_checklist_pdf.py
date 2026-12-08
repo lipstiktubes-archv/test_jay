@@ -259,19 +259,19 @@ class Builder:
         ]))
         return t
 
-    def image(self, alt, src, avail, max_h):
+    def image(self, alt, src, avail, max_h, img_scale=1.0):
         from reportlab.platypus import Image, KeepTogether, Paragraph
         from reportlab.lib import utils
         p = os.path.join(DOCS, src)
         if not os.path.exists(p):
             return Paragraph(self._glyphs("[그림 없음: %s]" % src, self.cmap_kr), self.st["p"])
         iw, ih = utils.ImageReader(p).getSize()
-        sc = min(avail / iw, max_h / ih, 1.0 * 72 / 110)          # 110 dpi 보다 크게 키우지 않음
+        sc = min(avail / iw, max_h / ih, 1.0 * 72 / 110) * img_scale   # 110 dpi 보다 크게 키우지 않음
         img = Image(p, width=iw * sc, height=ih * sc)
         img.hAlign = "CENTER"
         return KeepTogether([img, Paragraph(self.inline(alt), self.st["cap"])])
 
-    def flow(self, blocks, avail, max_img_h):
+    def flow(self, blocks, avail, max_img_h, img_scale=1.0):
         from reportlab.platypus import Paragraph, PageBreak, Spacer, Preformatted, Table, TableStyle, KeepTogether
         from reportlab.lib import colors
         out = []
@@ -306,9 +306,9 @@ class Builder:
                 out.append(self.table(val[0], val[1], avail))
                 out.append(Spacer(1, 5))
             elif kind == "img":
-                out.append(self.image(val[0], val[1], avail, max_img_h))
+                out.append(self.image(val[0], val[1], avail, max_img_h, img_scale))
             elif kind == "quote":
-                inner = self.flow(val, avail - 16, max_img_h)
+                inner = self.flow(val, avail - 16, max_img_h, img_scale)
                 rule = any(k == "ol" for k, _v in val) and "보내지 않는다" in str(val)
                 t = Table([[inner]], colWidths=[avail])
                 t.setStyle(TableStyle([
@@ -328,10 +328,54 @@ def _Rule(width, color, thick):
     return HRFlowable(width="100%", thickness=thick, color=colors.HexColor(color), spaceBefore=0, spaceAfter=5)
 
 
+def _height(flows, avail, frame_h):
+    import io
+    from reportlab.pdfgen.canvas import Canvas
+    from reportlab.platypus import KeepTogether
+    canv = Canvas(io.BytesIO())
+    h = 0.0
+    for f in flows:
+        fh = f.wrapOn(canv, avail, frame_h)[1]
+        if isinstance(f, KeepTogether):          # KeepTogether.wrap 는 쪼개기를 부르려 0xffffff 를 돌려줌
+            fh = f._H
+        h += fh + f.getSpaceBefore() + f.getSpaceAfter()
+    return h
+
+
+TAIL_MAX = 0.30      # 쪽 나눔 사이 묶음의 마지막 쪽이 이 비율보다 적게 차면 '거의 빈 쪽' 으로 봄
+FIT_MARGIN = 0.95    # 높이 어림의 오차 (표 쪼갬 · 쪽 위 간격) 를 감안해 이만큼만 채움
+MIN_IMG_SCALE = 0.6  # 그림은 이보다 작게 줄이지 않음 (글자가 안 읽힘)
+
+
+def fit_chunk(b, chunk, avail, frame_h, max_img_h):
+    """쪽 나눔 사이 묶음 하나 → 흐름. 마지막 쪽에 몇 줄만 넘치면 그 묶음의 그림만 줄여 한 쪽 덜 쓰게 한다.
+    → (흐름, 그림 배율, 어림 쪽 수)"""
+    import math
+    flows = b.flow(chunk, avail, max_img_h)
+    h = _height(flows, avail, frame_h)
+    pages = max(1, math.ceil(h / frame_h))
+    tail = h / frame_h - (pages - 1)
+    if os.environ.get("PDF_FIT_DEBUG"):
+        print("  묶음 %.2f 쪽: %s" % (h / frame_h, next((v for k, v in chunk if k.startswith("h")), "?")))
+    if pages == 1 or tail > TAIL_MAX or not any(k == "img" for k, _v in chunk):
+        return flows, 1.0, pages
+    target = (pages - 1) * frame_h * FIT_MARGIN
+    lo, hi = MIN_IMG_SCALE, 1.0
+    if _height(b.flow(chunk, avail, max_img_h, lo), avail, frame_h) > target:
+        return flows, 1.0, pages              # 그림을 다 줄여도 안 됨 → 그대로 둠
+    for _ in range(12):
+        mid = (lo + hi) / 2
+        if _height(b.flow(chunk, avail, max_img_h, mid), avail, frame_h) <= target:
+            lo = mid
+        else:
+            hi = mid
+    return b.flow(chunk, avail, max_img_h, lo), lo, pages - 1
+
+
 def build(src, out, fonts_dir):
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
-    from reportlab.platypus import SimpleDocTemplate
+    from reportlab.platypus import SimpleDocTemplate, PageBreak
     with open(src, encoding="utf-8") as f:
         blocks = parse(f.read())
     b = Builder(fonts_dir)
@@ -340,7 +384,24 @@ def build(src, out, fonts_dir):
     doc = SimpleDocTemplate(out, pagesize=A4, leftMargin=lm, rightMargin=rm, topMargin=12 * mm, bottomMargin=15 * mm,
                             title="벤치 PC 확인 체크리스트 (Site2)", author="dpd-site1", subject="PA Bench Monitor",
                             creator="docs/tools/build_checklist_pdf.py")
-    story = b.flow(blocks, avail, 125 * mm)
+    frame_h = doc.height - 12                 # Frame 위 · 아래 여백 6 pt 씩
+    chunks, cur = [], []
+    for blk in blocks:
+        if blk[0] == "pagebreak":
+            chunks.append(cur)
+            cur = []
+        else:
+            cur.append(blk)
+    chunks.append(cur)
+    story = []
+    for k, chunk in enumerate(chunks):
+        if k:
+            story.append(PageBreak())
+        flows, sc, _pages = fit_chunk(b, chunk, avail, frame_h, 125 * mm)
+        if sc < 1.0:
+            head = next((v for kk, v in chunk if kk.startswith("h")), "?")
+            print("그림 %.0f%% 로 줄여 한 쪽에 맞춤: %s" % (sc * 100, head))
+        story.extend(flows)
 
     def footer(canvas, d):
         canvas.saveState()
